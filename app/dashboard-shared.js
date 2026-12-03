@@ -217,23 +217,6 @@ window.DashboardCharts = (() => {
   }};
 })();
 
-(() => {
-  const list = document.querySelector('[data-list-view]');
-  if (!list) return;
-  const key = 'board.listView.' + location.pathname;
-  const buttons = list.querySelectorAll('[data-list-mode]');
-  function select(mode) {
-    list.dataset.listView = mode;
-    buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.listMode === mode)));
-  }
-  try { if (localStorage.getItem(key) === 'table') select('table'); } catch {}
-  buttons.forEach(button => button.addEventListener('click', () => {
-    select(button.dataset.listMode);
-    window.InstrumentBoard?.refreshPager();
-    try { localStorage.setItem(key, button.dataset.listMode); } catch {}
-  }));
-})();
-
 // One recent read per view, scoped to this tab. The caller always revalidates.
 window.DashboardRecentRead = {
   read(view, query) {
@@ -281,7 +264,7 @@ window.DashboardDetailHistory = function (params, restore, leave) {
   };
 };
 
-window.DashboardSplitView = matchMedia('(min-width: 1200px)');
+window.DashboardSplitView = matchMedia('(min-width: 1080px)');
 // Narrowing the list reflows rows above the selection. Keep the clicked row in place.
 function preserveSplitRow(row, activate) {
   const pane = row?.closest('.split-list,.dossier-list-panel');
@@ -400,101 +383,188 @@ window.DashboardCollection = {
 
 window.InstrumentBoard = (() => {
   let returnScroll = 0, selectedKey = '', category = 'all';
-  function render(groups,cards,select,stockCounts) {
+  function render(groups, cards, select, stockCounts, opts = {}) {
     const host = document.getElementById('instrumentBoard');
     const focused = host.contains(document.activeElement) ? document.activeElement.id : '';
+    const manageMode = Boolean(opts?.manageMode);
     const labels = new Map(groups);
-    const counts = groups.map(([key,title]) => [key,title,stockCounts ? stockCounts[key] || 0 : cards.filter(c => c.group === key).length]);
-    const total = counts.reduce((n,g) => n + g[2],0);
-    const active = stockCounts ? document.getElementById('signalFilter').value : category;
-    const filters = DashboardCollection.filters([['all','全部',total],...counts],active,key => {
-      if (stockCounts) {
-        const select = document.getElementById('signalFilter');
-        select.value = key;
-        select.dispatchEvent(new Event('change'));
-      } else { category = key; render(groups,cards,select); }
+    const counts = groups.map(([key, title]) => [key, title, stockCounts ? stockCounts[key] || 0 : cards.filter(c => c.group === key).length]);
+    const total = counts.reduce((n, g) => n + g[2], 0);
+    const signalEl = document.getElementById('signalFilter');
+    const active = stockCounts ? (signalEl?.value || 'all') : category;
+    const filters = DashboardCollection.filters([['all', '全部', total], ...counts], active, key => {
+      if (stockCounts && signalEl) {
+        signalEl.value = key;
+        signalEl.dispatchEvent(new Event('change'));
+      } else { category = key; render(groups, cards, select, stockCounts, opts); }
     });
     const rows = document.createElement('div');
-    rows.className = 'record-sheet';
+    rows.className = 'record-sheet' + (manageMode ? ' is-manage' : '');
     const header = document.createElement('div');
     header.className = 'record-head';
-    for (const title of ['标的',stockCounts ? '信号与依据' : '估值与关联标的',stockCounts ? '现价 / 涨跌幅' : '折溢价 / 现价']) {
+    for (const title of ['标的', stockCounts ? '信号与依据' : '估值与关联标的', stockCounts ? '现价 / 涨跌幅' : '折溢价 / 现价']) {
       const cell = document.createElement('span'); cell.textContent = title; header.append(cell);
     }
     rows.append(header);
     for (const item of cards) {
       if (active !== 'all' && item.group !== active) continue;
+      const ticket = document.createElement('div');
+      ticket.className = 'instrument-ticket' + (manageMode ? ' is-manage' : '');
+      ticket.dataset.key = item.key;
+      if (String(item.key) === selectedKey) ticket.setAttribute('aria-current', 'true');
+      ticket.id = 'ticket-' + item.key;
+
+      let dragBtn = null;
+      if (manageMode) {
+        dragBtn = document.createElement('button');
+        dragBtn.type = 'button';
+        dragBtn.className = 'drag-handle';
+        dragBtn.setAttribute('aria-label', '拖动排序');
+        dragBtn.title = '拖动调整顺序';
+        dragBtn.textContent = '⠿';
+        ticket.append(dragBtn);
+      }
+
       const row = document.createElement('button');
       row.type = 'button';
-      row.className = 'instrument-ticket record-row';
-      row.dataset.key = item.key;
-      if (String(item.key) === selectedKey) row.setAttribute('aria-current','true');
-      row.id = 'ticket-' + item.key;
-      const cells = [
-        ['identity',item.name,item.code],
-        ['evidence',labels.get(item.group),item.note],
-        ['metric',item.value,item.secondary]
-      ];
-      for (const [role,primary,secondary] of cells) {
-        const cell = document.createElement('span');
-        cell.className = 'record-' + role;
-        const strong = document.createElement('strong'), small = document.createElement('small');
-        strong.textContent = primary;
-        small.textContent = secondary;
-        if (role === 'metric' && item.tone) small.className = item.tone;
-        cell.append(strong,small);
-        row.append(cell);
+      row.className = 'record-row record-trigger';
+      if (stockCounts) {
+        const idCell = document.createElement('span');
+        idCell.className = 'record-identity';
+        const idTitle = document.createElement('strong');
+        idTitle.textContent = item.name;
+        if (item.held) {
+          const heldTag = document.createElement('span');
+          heldTag.className = 'row-tag held';
+          heldTag.textContent = '持仓';
+          idTitle.append(heldTag);
+        }
+        const idSub = document.createElement('small');
+        idSub.textContent = item.code;
+        if (item.holdingNote) {
+          const sep = document.createTextNode(' · ');
+          const plSpan = document.createElement('span');
+          plSpan.className = 'row-holding-pl ' + (item.holdingTone || '');
+          plSpan.textContent = item.holdingNote;
+          idSub.append(sep, plSpan);
+        }
+        idCell.append(idTitle, idSub);
+
+        const evCell = document.createElement('span');
+        evCell.className = 'record-evidence';
+        const evHead = document.createElement('strong');
+        const statePill = document.createElement('span');
+        statePill.className = 'row-state tone-' + (item.group || 'observe');
+        statePill.textContent = item.stateLabel || labels.get(item.group) || '—';
+        evHead.append(statePill);
+        const evSub = document.createElement('small');
+        evSub.textContent = item.note || '';
+        evCell.append(evHead, evSub);
+
+        const metCell = document.createElement('span');
+        metCell.className = 'record-metric';
+        const metVal = document.createElement('strong');
+        metVal.textContent = item.value;
+        const metSub = document.createElement('small');
+        metSub.textContent = item.secondary;
+        if (item.tone) metSub.className = item.tone;
+        metCell.append(metVal, metSub);
+
+        row.append(idCell, evCell, metCell);
+      } else {
+        const cells = [
+          ['identity', item.name, item.code],
+          ['evidence', item.stateLabel || labels.get(item.group), item.note],
+          ['metric', item.value, item.secondary]
+        ];
+        for (const [role, primary, secondary] of cells) {
+          const cell = document.createElement('span');
+          cell.className = 'record-' + role;
+          const strong = document.createElement('strong'), small = document.createElement('small');
+          strong.textContent = primary;
+          small.textContent = secondary;
+          if (role === 'metric' && item.tone) small.className = item.tone;
+          cell.append(strong, small);
+          row.append(cell);
+        }
       }
       row.onclick = () => select(item.key);
-      rows.append(row);
+      ticket.append(row);
+
+      if (manageMode && typeof opts.onRemove === 'function') {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn delbtn ticket-del';
+        delBtn.setAttribute('aria-label', '移除 ' + (item.name || item.key));
+        delBtn.title = '移除';
+        delBtn.textContent = '×';
+        delBtn.onclick = (e) => {
+          e.stopPropagation();
+          opts.onRemove(item.key);
+        };
+        ticket.append(delBtn);
+      }
+
+      if (manageMode && dragBtn && window.PointerSortable && typeof opts.onReorder === 'function') {
+        window.PointerSortable.bind({
+          handle: dragBtn,
+          row: ticket,
+          container: rows,
+          itemSelector: '.instrument-ticket',
+          canStart: opts.canReorder,
+          onBlocked: opts.onReorderBlocked,
+          onCommit: (orderedEls) => opts.onReorder(orderedEls.map(el => el.dataset.key).filter(Boolean)),
+        });
+      }
+
+      rows.append(ticket);
     }
-    if (!stockCounts && rows.children.length === 1 && total) {
+    if (rows.children.length === 1 && total) {
       const empty = document.createElement('p'); empty.className = 'collection-empty';
-      empty.textContent = '当前筛选下没有这类 ETF'; rows.append(empty);
+      empty.textContent = stockCounts ? '当前筛选下没有这类标的' : '当前筛选下没有这类 ETF';
+      rows.append(empty);
     }
-    host.replaceChildren(filters,rows);
+    host.replaceChildren(filters, rows);
     refreshPager();
-    if (focused) document.getElementById(focused)?.focus({preventScroll:true});
+    if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   }
   function refreshPager() {
     if (!document.body.classList.contains('reading-instrument')) return;
     DashboardRecordPager(document.querySelector('.back-btn'), () => {
-      const selector = document.querySelector('.list-card').dataset.listView === 'focus' ? '.instrument-ticket' : '#gridBody tr';
-      return document.querySelectorAll(selector);
-    }, row => (row.dataset.key || row.dataset.sym || row.dataset.id) === selectedKey);
+      return document.querySelectorAll('#instrumentBoard .instrument-ticket');
+    }, row => (row.dataset.key || '') === selectedKey);
   }
-  function open(key) {
+  function open(key, opts = {}) {
     if (!document.body.classList.contains('reading-instrument')) returnScroll = scrollY;
-    document.querySelector('.instrument-ticket[aria-current]')?.removeAttribute('aria-current');
+    document.querySelector('#instrumentBoard .instrument-ticket[aria-current]')?.removeAttribute('aria-current');
     selectedKey = String(key);
     const ticket = document.getElementById('ticket-' + selectedKey);
-    ticket?.setAttribute('aria-current','true');
-    const visibleRow = document.querySelector('.list-card').dataset.listView === 'focus' ? ticket : document.querySelector('#gridBody tr.sel');
-    preserveSplitRow(visibleRow, () => document.body.classList.add('reading-instrument'));
+    ticket?.setAttribute('aria-current', 'true');
+    if (opts.auto) document.body.classList.add('reading-instrument');
+    else preserveSplitRow(ticket, () => document.body.classList.add('reading-instrument'));
     const detail = document.querySelector('.split-detail');
     detail.classList.add('active');
     detail.scrollTop = 0;
     refreshPager();
-    if (!DashboardSplitView.matches) window.scrollTo(0,0);
-    if (!DashboardSplitView.matches || !document.activeElement?.closest('.split-list') || document.activeElement.matches(':focus-visible')) {
-      document.querySelector('.back-btn').focus({preventScroll:true});
+    if (!DashboardSplitView.matches) window.scrollTo(0, 0);
+    if (!opts.auto && (!DashboardSplitView.matches || !document.activeElement?.closest('.split-list') || document.activeElement.matches(':focus-visible'))) {
+      document.querySelector('.back-btn')?.focus({ preventScroll: true });
     }
   }
   function close() {
     document.body.classList.remove('reading-instrument');
     document.querySelector('.split-detail').classList.remove('active');
     const key = CSS.escape(selectedKey);
-    const selector = document.querySelector('.list-card').dataset.listView === 'focus'
-      ? '#instrumentBoard [data-key="'+key+'"]' : '#gridBody tr:is([data-sym="'+key+'"],[data-id="'+key+'"])';
-    const target = document.querySelector(selector);
-    (target || document.querySelector('#instrumentBoard button[aria-pressed=true]'))?.focus({preventScroll:true});
+    const target = document.querySelector('#instrumentBoard [data-key="' + key + '"] .record-trigger')
+      || document.querySelector('#instrumentBoard [data-key="' + key + '"]');
+    (target || document.querySelector('#instrumentBoard button[aria-pressed=true]'))?.focus({ preventScroll: true });
     document.getElementById('ticket-' + selectedKey)?.removeAttribute('aria-current');
     selectedKey = '';
-    if (!DashboardSplitView.matches) window.scrollTo(0,returnScroll);
-    target?.scrollIntoView({block:'nearest'});
+    if (!DashboardSplitView.matches) window.scrollTo(0, returnScroll);
+    target?.scrollIntoView({ block: 'nearest' });
   }
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && document.body.classList.contains('reading-instrument') && !document.querySelector('.modal-backdrop.open,dialog[open],.modal-overlay.open') && document.activeElement?.closest('.split-detail')) document.querySelector('.back-btn').click();
   });
-  return {render, open, close, refreshPager};
+  return { render, open, close, refreshPager };
 })();

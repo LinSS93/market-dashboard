@@ -142,7 +142,7 @@ export async function refreshBenchmarkForMarket(market) {
 export async function refreshAllBenchmarkBars() {
   const results = {};
   let refreshed = 0;
-  for (const bench of BENCHMARKS) {
+  for (const bench of BENCHMARKS.filter(b => b.market === 'US' || b.market === 'HK')) {
     const n = await refreshBenchmarkBars(bench);
     results[`${bench.market}:${bench.symbol}`] = n;
     if (n > 0) refreshed += 1;

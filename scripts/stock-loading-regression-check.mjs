@@ -9,10 +9,10 @@ const elements=new Map();
 const $=id=>{if(!elements.has(id))elements.set(id,{innerHTML:'',value:'',textContent:'',style:{}});return elements.get(id);};
 const c=vm.createContext({console,Date,Promise,Map,Set,AbortSignal,$,esc:String,stockSignalTransitionCache:new Map(),
   selectedSym:'A',wl:[{symbol:'A',market:'US'}],lastAna:{A:{groupRisk:{level:'normal'}}},lastRaw:{A:{}},
-  extData:{},optScanData:{},shortData:{},earningsUpcoming:[],optionScanAt:0,shortRefreshAt:0,earningsUpcomingAt:0,
+  extData:{},earningsUpcoming:[],earningsUpcomingAt:0,
   preserveStockScroll:fn=>fn(),activeProfileStrategy:()=>null,swingTier:()=>null,swingPlan:()=>null,
   swingDisplay:()=>({label:'等待',key:'watch'}),planToneKey:()=>'',
-  decisionAssessmentsHtml:()=>'',decisionExplanationHtml:()=>'',personaVerdictsHtml:()=>'',keyPlanHtml:()=>'',renderSignalTransitionHtml:()=>''});
+  decisionAssessmentsHtml:()=>'',decisionExplanationHtml:()=>'',keyPlanHtml:()=>'',renderSignalTransitionHtml:()=>''});
 // Real card renderers and refresh path. No mocked risk/decision rendering.
 vm.runInContext(slice('function renderDecisionCard(','function renderDecisionBasis('),c);
 vm.runInContext('refreshSelectedRisk()',c);
@@ -21,8 +21,8 @@ assert.doesNotMatch($('d_risk_card').innerHTML,/暂无异常风险信号/);
 assert.match($('d_decision').innerHTML,/附加风险待核/);
 let chartCalls=0;
 c.loadStockCharts=()=>chartCalls++;
-c.renderGrid=()=>{};c.detectSessionRiskAlerts=()=>{};c.refreshShort=()=>{};
-c.optionScanAt=0;c.earningsUpcomingAt=0;c.extMeta=null;
+c.renderGrid=()=>{};c.detectSessionRiskAlerts=()=>{};
+c.earningsUpcomingAt=0;c.extMeta=null;
 const waits=new Map();
 c.fetch=url=>{const d=deferred();waits.set(url,d);return d.promise;};
 vm.runInContext(slice('// Each extra has','let stockLoadInFlight'),c);
@@ -32,28 +32,18 @@ answer('/stock/extended',{data:{A:{extPct:5,extSession:'post',riskOverlay:{label
 await tick();
 assert.match($('d_risk_card').innerHTML,/\+5.00%/);
 assert.match($('d_decision').innerHTML,/禁止开仓/);
-answer('/stock/options-scan',{A:{sentiment:{label:'看跌'}}});await tick();
-assert.match($('d_risk_card').innerHTML,/看跌/);
-assert.match($('d_risk_card').innerHTML,/\+5.00%/);
 answer('/stock/earnings-upcoming?days=14',[{symbol:'A',market:'US',is_fresh:true,days_to_earnings:2}]);await tick();
 assert.match($('d_risk_card').innerHTML,/2天后财报/);
-// Real short completion must also update the risk card without touching charts.
-c.shortRefreshInFlight=false;c.patchShortColumn=()=>{};c.renderShort=()=>{};
-vm.runInContext(slice('async function refreshShort(','function patchShortColumn('),c);
-const shortDone=vm.runInContext('refreshShort()',c);
-answer('/stock/short-scan',{A:{shortPercentOfFloat:0.2}});
-await shortDone;
-assert.match($('d_risk_card').innerHTML,/20.0%/);
 // Late detail results must read current extended data, never a captured null overlay.
-vm.runInContext("rememberRiskDetail('A','option',{sentiment:{label:'看跌'}}); refreshSelectedRisk()",c);
+vm.runInContext("rememberRiskDetail('A','earnings',{is_fresh:true,days_to_earnings:2}); refreshSelectedRisk()",c);
 assert.match($('d_risk_card').innerHTML,/\+5.00%/);
 // Symbol-specific data cannot bleed into another selection.
 c.selectedSym='B';c.wl.push({symbol:'B',market:'US'});c.lastAna.B={};
 vm.runInContext("rememberRiskDetail('A','earnings',{is_fresh:true,days_to_earnings:1}); refreshSelectedRisk()",c);
-assert.doesNotMatch($('d_risk_card').innerHTML,/天后财报|看跌|5.00%/);
+assert.doesNotMatch($('d_risk_card').innerHTML,/天后财报|5.00%/);
 assert.match($('d_risk_card').innerHTML,/风险数据待核/);
 assert.equal(chartCalls,0);
-vm.runInContext("renderRiskCard({},null,{is_fresh:false},{level:'normal'},{pending:true},{error:'unavailable'},null,'US')",c);
+vm.runInContext("renderRiskCard({},null,{is_fresh:false},{level:'normal'},null,'US')",c);
 assert.match($('d_risk_card').innerHTML,/风险数据待核/);
 assert.doesNotMatch($('d_risk_card').innerHTML,/暂无异常风险信号/);
 

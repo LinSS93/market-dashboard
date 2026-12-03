@@ -96,15 +96,31 @@ body.radar-workspace { background:var(--ws-canvas); color:var(--ws-ink); font-si
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 48px;
-  padding: 10px var(--ws-space-3);
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px var(--ws-space-3);
   background: var(--ws-canvas);
   border-bottom: 1px solid var(--ws-line);
+}
+.radar-workspace .panel-head-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 .radar-workspace .panel-head h2 {
   margin: 0;
   font-size: var(--ws-font-xl);
   font-weight: 700;
+}
+.radar-workspace .list-footer {
+  border-top: 1px solid var(--ws-line-soft);
+  padding: 6px var(--ws-space-3);
+  background: var(--ws-canvas);
+}
+.radar-workspace .list-footer .lf-review {
+  margin: 0;
 }
 
 /* === 列表面板 === */
@@ -146,7 +162,7 @@ body.radar-workspace { background:var(--ws-canvas); color:var(--ws-ink); font-si
   transition: background .12s;
 }
 .radar-workspace .dossier-card:hover { background: var(--ws-surface-soft); }
-.radar-workspace .dossier-card.active { background: var(--ws-blue-soft); padding-left: 11px; }
+.radar-workspace .dossier-card.active { background: var(--ws-blue-soft); }
 
 .radar-workspace .dossier-card-head {
   display: flex;
@@ -400,34 +416,39 @@ body.radar-workspace { background:var(--ws-canvas); color:var(--ws-ink); font-si
   background: var(--ws-surface-soft);
 }
 
-/* === Tab 栏 === */
+/* === Tab 栏（对齐全站分段器高度与间距） === */
 .radar-workspace .radar-tabs {
-  display: flex;
-  gap: 4px;
-  min-height:44px;
-  margin-bottom: 8px;
-  padding:0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--ws-control);
+  min-height: var(--ws-control);
+  margin: 0;
+  padding: 2px;
   border: 1px solid var(--ws-line);
-  border-radius:var(--ws-radius);
-  background:var(--ws-surface);
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-surface-soft);
 }
 .radar-workspace .radar-tab {
-  padding: 10px 16px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 9px;
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: 6px;
   background: transparent;
   color: var(--ws-muted);
-  font-size: var(--ws-font-md);
+  font-size: 12px;
   font-weight: 600;
+  line-height: 1;
   cursor: pointer;
-  transition: color .15s, border-color .15s;
-  margin-bottom: -1px;
+  transition: color .15s, background-color .15s;
 }
-.radar-workspace .radar-tab:hover { color: var(--ws-ink-soft); }
+.radar-workspace .radar-tab:hover { color: var(--ws-ink); }
 .radar-workspace .radar-tab.active {
+  background: var(--ws-surface);
   color: var(--ws-blue);
-  border-bottom-color: var(--ws-blue);
   font-weight: 700;
+  box-shadow: 0 1px 2px rgba(20, 30, 50, .08);
 }
 
 /* === 优先级徽章 === */
@@ -956,7 +977,10 @@ body.radar-workspace { background:var(--ws-canvas); color:var(--ws-ink); font-si
 /* === 详情页：K 线图 === */
 .radar-workspace .kline-host {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 280px;
+  overflow: hidden;
 }
 
 /* === 详情页：通道信号矩阵 === */
@@ -1535,18 +1559,18 @@ body.radar-workspace { background:var(--ws-canvas); color:var(--ws-ink); font-si
   margin-top: var(--ws-space-4);
 }
 .radar-workspace .detail-action-btn {
-  font-size: var(--ws-font-sm, 14px);
-  padding: 8px 18px;
-  border: 1px solid var(--ws-primary, #1976d2);
-  border-radius: var(--ws-radius-sm, 4px);
-  background: var(--ws-primary, #1976d2);
+  font-size: var(--ws-font-sm, 13px);
+  padding: 6px 14px;
+  border: 1px solid var(--ws-blue);
+  border-radius: var(--ws-radius-sm, 8px);
+  background: var(--ws-blue);
   color: #fff;
   cursor: pointer;
   transition: all 0.15s;
 }
 .radar-workspace .detail-action-btn:hover:not(:disabled) {
-  background: var(--ws-primary-dark, #1565c0);
-  border-color: var(--ws-primary-dark, #1565c0);
+  background: var(--ws-blue-hover);
+  border-color: var(--ws-blue-hover);
 }
 .radar-workspace .detail-action-btn:disabled {
   opacity: 0.6;
@@ -1691,4 +1715,192 @@ body.radar-workspace { background:var(--ws-canvas); color:var(--ws-ink); font-si
   font-size: 11px;
   color: var(--ws-muted-soft);
   margin-left: auto;
+}
+
+/* === 多因子精选紧凑视图与算法标识（严格无强调色条） === */
+.radar-workspace .rtp-algo-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-pill);
+  background: var(--ws-surface);
+  font-size: 11px;
+  font-weight: 600;
+}
+.radar-workspace .rtp-algo-pill.primary { color: var(--ws-blue); }
+.radar-workspace .rtp-algo-pill.fallback { color: var(--ws-muted); }
+
+.radar-workspace .mf-seg {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-surface-soft);
+}
+.radar-workspace .mf-seg[hidden] { display: none; }
+.radar-workspace .mf-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ws-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.radar-workspace .mf-seg-btn.active {
+  background: var(--ws-surface);
+  color: var(--ws-blue);
+}
+.radar-workspace .mf-run-btn {
+  margin-left: 0;
+  font-size: 12px;
+  padding: 0 10px;
+  flex-shrink: 0;
+}
+.radar-workspace .mf-run-btn[hidden] { display: none; }
+
+.radar-workspace .radar-tabs-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.radar-workspace .radar-tab-sub {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ws-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.radar-workspace .radar-tab-sub:hover {
+  color: var(--ws-ink);
+  background: var(--ws-surface-soft);
+}
+.radar-workspace .radar-tab-sub.active {
+  color: var(--ws-blue);
+  background: var(--ws-blue-soft);
+  font-weight: 700;
+}
+
+.radar-workspace .mf-status-strip {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 16px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--ws-line);
+  border-radius: 0;
+  background: var(--ws-surface);
+  font-size: 11.5px;
+  color: var(--ws-muted);
+  font-variant-numeric: tabular-nums;
+}
+.radar-workspace .mf-status-strip[hidden] { display: none; }
+.radar-workspace .mf-strip-item b { color: var(--ws-ink-soft); }
+.radar-workspace .mf-strip-sep { color: var(--ws-line-strong); }
+
+.radar-workspace .mf-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 7px 16px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ws-ink-soft);
+  border-top: 1px solid var(--ws-line);
+  border-bottom: 1px solid var(--ws-line);
+  border-left: 0;
+  border-right: 0;
+  border-radius: 0;
+  background: var(--ws-surface-soft);
+}
+.radar-workspace .mf-group-head:first-child { border-top: 0; }
+.radar-workspace .mf-group-head small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ws-muted);
+}
+.radar-workspace .record-sheet.mf-sheet {
+  margin: 0 !important;
+}
+.radar-workspace .mf-nowrap {
+  white-space: nowrap;
+}
+.radar-workspace .radar-fact-line {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.radar-workspace .mf-row.active {
+  background: var(--ws-blue-soft);
+}
+.radar-workspace .tone-ok { color: var(--ws-green); font-weight: 600; }
+.radar-workspace .tone-warn { color: var(--ws-amber); font-weight: 600; }
+
+.radar-workspace .mf-action-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+.radar-workspace .mf-action-pill.bull { background: var(--ws-green-soft); color: var(--ws-green); }
+.radar-workspace .mf-action-pill.bear { background: var(--ws-red-soft); color: var(--ws-red); }
+.radar-workspace .mf-action-pill.watch { background: var(--ws-blue-soft); color: var(--ws-blue); }
+.radar-workspace .mf-action-pill.neutral { background: var(--ws-surface-soft); color: var(--ws-muted); }
+
+.radar-workspace .mf-tag {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--ws-surface-tint);
+  color: var(--ws-muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.radar-workspace .mf-assess-box {
+  margin-bottom: var(--ws-space-3);
+  padding: 10px 12px;
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-surface);
+}
+.radar-workspace .mf-detail-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: var(--ws-muted);
+}
+.radar-workspace .mf-detail-metrics b { color: var(--ws-ink-soft); }
+.radar-workspace .mf-var-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.radar-workspace .mf-var-card {
+  padding: 8px 10px;
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-surface-alt);
+}
+.radar-workspace .mf-var-k { font-size: 11px; color: var(--ws-muted); margin-bottom: 4px; }
+.radar-workspace .mf-var-v { margin-bottom: 4px; }
+.radar-workspace .mf-var-r { font-size: 11px; color: var(--ws-muted-soft); }
+@media (max-width: 600px) {
+  .radar-workspace .mf-var-grid { grid-template-columns: 1fr; }
 }

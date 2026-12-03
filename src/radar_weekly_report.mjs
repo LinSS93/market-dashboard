@@ -11,7 +11,7 @@ import { getRadarDb, lazyStmt } from './radar_schema.mjs';
 
 const WEEK20_LAG_DAYS = 30;   // er20 错位窗口：20 交易日 + 次日开盘 entry + 缓冲
 const MIN_SAMPLES = 50;       // 沿用 radar_feedback.mjs 的样本守卫口径
-const MARKETS = ['US', 'HK', 'CN'];
+const MARKETS = ['US', 'HK'];
 const TIERS = ['high', 'medium', 'low'];
 
 // 主窗口 cohort（er5/胜率）

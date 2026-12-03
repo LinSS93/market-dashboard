@@ -97,15 +97,8 @@ export const analyticsTaskBudget = new BackgroundTaskBudget({
   minGapMs:Number(process.env.DASHBOARD_ANALYTICS_GAP_MS || 300),
 });
 
-// Opportunity research has a bounded per-stock worker pool of its own. It
-// must not sit behind option-chain or short-interest scans in analytics.
-export const radarResearchTaskBudget = new BackgroundTaskBudget({
-  maxConcurrent:1,
-  minGapMs:Number(process.env.DASHBOARD_RADAR_RESEARCH_GAP_MS || 200),
-});
-
 // News and disclosure ingestion is network-bound but time-sensitive. It must not
-// sit behind long, serial option-chain or short-interest scans in maintenance.
+// sit behind long maintenance tasks.
 export const ingestionTaskBudget = new BackgroundTaskBudget({
   maxConcurrent:Number(process.env.DASHBOARD_INGESTION_CONCURRENCY || 1),
   minGapMs:Number(process.env.DASHBOARD_INGESTION_GAP_MS || 150),
@@ -123,23 +116,19 @@ export function enqueueAnalyticsTask(name, task, options) {
   return analyticsTaskBudget.enqueue(name, task, options);
 }
 
-export function enqueueRadarResearchTask(name, task, options) {
-  return radarResearchTaskBudget.enqueue(name, task, options);
-}
-
 export function enqueueIngestionTask(name, task, options) {
   return ingestionTaskBudget.enqueue(name, task, options);
 }
 
 export function getBackgroundTaskStatus() {
-  const market=backgroundTaskBudget.getStatus(),maintenance=maintenanceTaskBudget.getStatus(),analytics=analyticsTaskBudget.getStatus(),research=radarResearchTaskBudget.getStatus(),ingestion=ingestionTaskBudget.getStatus();
+  const market=backgroundTaskBudget.getStatus(),maintenance=maintenanceTaskBudget.getStatus(),analytics=analyticsTaskBudget.getStatus(),ingestion=ingestionTaskBudget.getStatus();
   const withLane=(items,lane)=>items.map(item=>({ ...item, lane }));
   return {
-    maxConcurrent:market.maxConcurrent+maintenance.maxConcurrent+analytics.maxConcurrent+research.maxConcurrent+ingestion.maxConcurrent,
-    running:[...withLane(market.running,'market'),...withLane(maintenance.running,'maintenance'),...withLane(analytics.running,'analytics'),...withLane(research.running,'research'),...withLane(ingestion.running,'ingestion')],
-    queued:[...withLane(market.queued,'market'),...withLane(maintenance.queued,'maintenance'),...withLane(analytics.queued,'analytics'),...withLane(research.queued,'research'),...withLane(ingestion.queued,'ingestion')],
-    recent:[...withLane(market.recent,'market'),...withLane(maintenance.recent,'maintenance'),...withLane(analytics.recent,'analytics'),...withLane(research.recent,'research'),...withLane(ingestion.recent,'ingestion')]
+    maxConcurrent:market.maxConcurrent+maintenance.maxConcurrent+analytics.maxConcurrent+ingestion.maxConcurrent,
+    running:[...withLane(market.running,'market'),...withLane(maintenance.running,'maintenance'),...withLane(analytics.running,'analytics'),...withLane(ingestion.running,'ingestion')],
+    queued:[...withLane(market.queued,'market'),...withLane(maintenance.queued,'maintenance'),...withLane(analytics.queued,'analytics'),...withLane(ingestion.queued,'ingestion')],
+    recent:[...withLane(market.recent,'market'),...withLane(maintenance.recent,'maintenance'),...withLane(analytics.recent,'analytics'),...withLane(ingestion.recent,'ingestion')]
       .sort((left,right)=>Number(right.completedAt||right.startedAt||right.queuedAt)-Number(left.completedAt||left.startedAt||left.queuedAt)),
-    lanes:{ market, maintenance, analytics, research, ingestion },
+    lanes:{ market, maintenance, analytics, ingestion },
   };
 }

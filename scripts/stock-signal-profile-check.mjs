@@ -181,14 +181,13 @@ equal(sharpRecoveryStrategy.timingAssessment.status, 'extended', 'a bullish SNXX
 equal(sharpRecoveryStrategy.setup.key, 'extended', 'the personality strategy itself owns the extended setup classification');
 equal(sharpRecoveryStrategy.action, 'WATCH', 'an extended bullish move is watched rather than promoted to an entry');
 
-const profileSource = readFileSync(resolve('src/stock_signal_profiles.mjs'), 'utf8');
-const strategySource = readFileSync(resolve('src/stock_profile_strategy.mjs'), 'utf8');
-const engineSource = readFileSync(resolve('src/stock_engine.mjs'), 'utf8');
+const profileSource = readFileSync(resolve('stock_signal_profiles.mjs'), 'utf8');
+const strategySource = readFileSync(resolve('stock_profile_strategy.mjs'), 'utf8');
+const engineSource = readFileSync(resolve('stock_engine.mjs'), 'utf8');
 const uiSource = readFileSync(resolve('app/stock.js'), 'utf8');
 equal(profileSource.includes('formalBalancedProfile'), false, 'balanced no longer bypasses the shared profile calculator');
 equal(strategySource.includes('balancedStrategy'), false, 'balanced no longer bypasses the shared strategy compiler');
-check(engineSource.includes('const cacheUpdate = rebindCachedProfileSelection();'), 'profile switching rebinds the existing three-profile cache');
-equal(/profile-switch[^\n]*analyzeAll/.test(engineSource), false, 'profile switching does not trigger a new data analysis run');
-equal(uiSource.includes('waitSettingsProfileApplied'), false, 'the browser no longer polls for a redundant full recalculation');
+equal(engineSource.includes('/stock/signal-profile'), false, 'runtime /stock/signal-profile route is pruned in favor of balanced profile');
+equal(engineSource.includes('selectorEnabled: false'), true, 'attachCurrentDecision locks runtime profile selection to balanced');
 
 console.log(`stock signal profile checks: ${assertions}/${assertions} passed`);

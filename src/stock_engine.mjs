@@ -1,9 +1,7 @@
 import { get as httpsGet } from "node:https";
 import { readFileSync, existsSync, mkdirSync, readdirSync, unlinkSync, statSync } from "node:fs";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import Database from "better-sqlite3";
-import { MARKET_DB_PATH, PROJECT_ROOT } from './project_paths.mjs';
+import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { httpGet, fetchQuote } from "./quote.mjs";
 import { getMarketStatus, lastCompletedTradingDate, nextMarketOpenAt } from "./market_calendar.mjs";
@@ -23,7 +21,6 @@ import { estimateTradeFee } from "./personal_calibration.mjs";
 import { evaluateExtendedSessionRisk } from "./extended_session_risk.mjs";
 import { getGroupNewsRisk, normalizeGroupKey, groupLabel } from "./grouping.mjs";
 import { convertAccountSizeFromCny, getMarketCurrency, getFxStatus } from "./fx_rate.mjs";
-import { computeCompositeScore, summarizeResearchRankingFactors } from "./signal_scoring.mjs";
 import {
   arbitrateStockDecision,
   buildStockDecisionExplanation,
@@ -36,6 +33,7 @@ import {
   shouldRunStockAnalysis,
 } from "./stock_runtime_schedule.mjs";
 import { describeSignalTransition, snapshotFromAnalysis, snapshotFromStoredPayload } from "./stock_signal_transition.mjs";
+import { applyQuantMfStrategyDecision, buildQuantAlgorithmMeta, getQuantMfSymbolDecision, initQuantMfTables } from "./quant_mf_bridge.mjs";
 import { buildSignalCloseFollowup } from "./stock_signal_followup.mjs";
 import { OUTCOME_CONTRACT_VERSION, calculateForwardOutcomes, resolveBarExit } from "./outcome_contract.mjs";
 import { computeStructureLevels } from "./structure_levels.mjs";
@@ -55,7 +53,6 @@ import { buildStockStagePricePlan } from "./stock_stage_price_plan.mjs";
 import { createStockProfileStateStore, initializeStockProfileStateSchema } from "./stock_profile_state.mjs";
 import { computePositionFromEventRows, validateTradeDate } from './stock_trade_ledger.mjs';
 import { buildStockOpportunityAssessment } from "./stock_opportunity_model.mjs";
-import { buildStockPersonaVerdicts } from "./stock_persona_verdicts.mjs";
 import {
   hasCurrentStockSignalContract,
   selectedStockProfile,
@@ -63,16 +60,6 @@ import {
   selectedStockStrategy,
 } from "./stock_signal_contract.mjs";
 import { profileStateSignature, selectNonOverlappingProfileEvents } from "./stock_signal_profile_backtest_utils.mjs";
-import {
-  initializeMeanReversionLedger,
-  recordMeanReversionObservations,
-  accrueMeanReversionOutcomes,
-} from "./stock_mean_reversion_ledger.mjs";
-import {
-  initializeFeatureSnapshotLedger,
-  recordLiveFeatureSnapshots,
-  accrueFeatureSnapshotOutcomes,
-} from "./stock_feature_snapshot_ledger.mjs";
 // P2-1：技术指标与统计工具函数拆到 indicators.mjs（纯函数，无 db 依赖）
 import {
   emaSeries, smaArr, intradayEmaSeries, rsiWilder, RSI_PERIODS,
@@ -99,57 +86,24 @@ import {
   insertQuoteTick, getPreviousMinuteVolume, getMinuteBar, insertMinuteBar, updateMinuteBar,
   badKline,
   validateKline, auditStoredKline, upsertTodayKline, insertKlineRows,
-  marketMinuteParts, recordMinuteQuote, aggregateIntradayBars,
+  marketMinuteParts, aggregateIntradayBars,
   fetchKlineArray, fetchKlineSinaCN, fetchKlineNaver, fetchKlineYahoo,
   loadSeedKline, backfillDailyK, backfillAllDailyK,
 } from "./stock_kline.mjs";
 import { initializeWatchlistHistory, reconcileCurrentWatchlist, addWatchlistMember, removeWatchlistMember } from './stock_watchlist_history.mjs';
-import { initializeEntryObservationSchema, freezeEntryObservation, captureEntryPrices, recordObservationFailure, stableHash } from './stock_entry_observation.mjs';
-import { calculatePositionCapacity, capacityForEntryObservation } from './stock_position_capacity.mjs';
-// P2-6c：股票回测 / 可靠性评估 / 样本外验证拆到 stock_backtest.mjs。
-// 反向依赖：stock_backtest 需要 db / SIGNAL_ENGINE_VERSION / analyzeRowsForBacktest / benchmarkFor，
-// 通过 ESM live binding 解算。循环依赖安全：stock_backtest 顶层只有函数定义与两个缓存 Map
-// （_actionEvalCache / _poolEvalCache），不立即调用 db。
-// 这里 import 的函数只供实验室研究、历史重放和相应研究端点使用。
+import { calculatePositionCapacity } from './stock_position_capacity.mjs';
+// P2-6c：股票回测 / 基准对照函数拆到 stock_backtest.mjs（供信号输出与评估使用）。
 import {
-  backtestSymbol, policyBacktestDashboard, backtestDashboardSummary, buildSignalFamilyAudit,
-  walkForwardSymbol, evaluateActionReliability, getCachedActionReliability,
   simulatePolicySymbol, buildBacktestSeries, buildBacktestSeriesWithV21,
-  computeV21StateForPosition,
-  auditConditionedMarketPool, marketPoolThresholdAudit,
-  scoreThresholdAudit, rollingWalkForwardAudit,
-  summarizeReturns, summarizePathStats, simulateTradePath,
-  estimateRoundTripCostPct, summarizeEventSlice, buildBenchmarkLookup,
-  benchmarkReturnPct, rollingBetaPct, nonOverlappingEvents,
-  nonOverlappingEventsBySymbol, aggregateEvents, simulationOneWayCost,
-  historicalEntryEvidence, stableLabel, actionDirection, actionDisplay,
-  downgradeAction, directionalPass, directionalSummary, pathPass,
-  pathSummary, directionalWinRate, directionalExpectancy,
-  directionalLowerBound, calibratedEdge, scoreThresholdCandidates,
-  eventsForScoreThreshold, thresholdObjective, purgeTrainingBoundary,
-  splitEventsByTime, poolScopeLabel, conditionedPoolCandidates,
-  conditionalPass, nonOverlapSummary, excessSummary, alphaSummary,
-  horizonConsensus, reliabilityConfidence,
+  computeV21StateForPosition, buildBenchmarkLookup, benchmarkReturnPct,
 } from "./stock_backtest.mjs";
-import {
-  accrueScenarioShadowOutcomes,
-  getScenarioResearchCollectionCoverage,
-  getScenarioResearchDashboard,
-  getScenarioResearchOperationsStatus as buildScenarioResearchOperationsStatus,
-  getScenarioResearchSymbolSummary as buildScenarioResearchSymbolSummary,
-  getScenarioShadowObservations,
-  getScenarioShadowStatus,
-  migrateScenarioShadowLedger,
-  recordScenarioCollectionRuns,
-  recordScenarioShadowSnapshots,
-} from "./scenario_shadow_ledger.mjs";
 
-const DB_PATH = MARKET_DB_PATH;
-const BACKUP_DIR = join(PROJECT_ROOT, "backups");
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const DB_PATH = join(__dirname, "data", "market_data.db");
+const BACKUP_DIR = join(__dirname, "backups");
 // A clean installation has no runtime directory.  Create it before any module
 // opens SQLite so first-run setup never depends on a pre-created data folder.
 mkdirSync(dirname(DB_PATH), { recursive: true });
-const execFileAsync = promisify(execFile);
 const STOCK_MARKETS = Object.freeze(['US','HK','KR','CN']);
 
 const db = new Database(DB_PATH);
@@ -543,6 +497,7 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_signal_execution_journal_time ON signal_execution_journal(module, decision, signal_ts DESC);
 `);
+initQuantMfTables(db);
 // Pre-provenance snapshots from the old ingestion path could be incomplete.
 // Never apply this legacy cleanup to a versioned signal: a new execution
 // contract must survive a service restart intact.
@@ -822,15 +777,8 @@ try { db.prepare("ALTER TABLE tracker_positions ADD COLUMN base_currency TEXT").
 // but are intentionally excluded from formal bands and next-day NAV validation.
 db.prepare("UPDATE tracker_pairs SET product_status='blocked' WHERE leverage<=0 AND product_status<>'blocked'").run();
 db.prepare("DELETE FROM stock_signal_outcomes WHERE net_directional_return_pct IS NULL").run();
-migrateScenarioShadowLedger(db);
-// Intraday RSI6 mean-reversion observations have their own stable research
-// ledger. They must never share formal signal/outcome or drift tables.
-initializeMeanReversionLedger(db);
-initializeFeatureSnapshotLedger(db);
-
 initializeWatchlistHistory(db);
 reconcileCurrentWatchlist(db);
-initializeEntryObservationSchema(db);
 if (db.prepare("SELECT COUNT(*) c FROM tracker_pairs").get().c === 0) {
   db.prepare("INSERT INTO tracker_pairs(etf,etf_market,underlying,underlying_market,fx_pair,leverage,label,active,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
     .run("07709","HK","000660","KR","fx_skrwhkd",2,"南方两倍做多海力士 / SK海力士",1,Date.now());
@@ -1241,9 +1189,6 @@ async function poll() {
             entryBlock(liveDecision,d,mktU)) {
           latestAnalysis[sym] = attachCurrentDecision(latestAnalysis[sym],sym,mktU);
           touchLatestAnalysis();
-        }
-        if (openMarkets.has(mktU)) {
-          try { recordMinuteQuote(sym, mktU, d, ts); } catch (e) { console.error("[minute]", sym, e.message); }
         }
         // Fix B: for markets currently open, keep today's daily bar fresh from the live quote
         if (!badKline.has(sym) && !d?.error && d?.price != null
@@ -1936,85 +1881,6 @@ function buildExecutionBlockers(decision) {
   }
   return items;
 }
-// ── API Key 管理（D1 新增）──────────────────────────────────────────────────
-// 存储在 system_settings.api_keys，支持多 provider（DeepSeek/OpenAI/Anthropic 等）。
-// 启动时优先读环境变量（DEEPSEEK_API_KEY 等），数据库可覆盖/补充。
-const SUPPORTED_API_PROVIDERS = Object.freeze({
-  deepseek: { label: 'DeepSeek', envKey: 'DEEPSEEK_API_KEY', defaultBaseUrl: 'https://api.deepseek.com' },
-  openai: { label: 'OpenAI', envKey: 'OPENAI_API_KEY', defaultBaseUrl: 'https://api.openai.com' },
-  anthropic: { label: 'Anthropic', envKey: 'ANTHROPIC_API_KEY', defaultBaseUrl: 'https://api.anthropic.com' },
-});
-
-function maskApiKey(key) {
-  if (!key || typeof key !== 'string') return '';
-  if (key.length <= 8) return '****';
-  return key.slice(0, 4) + '...' + key.slice(-4);
-}
-
-// 返回所有 provider 的状态（API Key 做 mask 处理，不回传明文）
-function getApiKeys() {
-  const stored = getSystemSetting('api_keys', {}).value || {};
-  const out = {};
-  for (const [provider, meta] of Object.entries(SUPPORTED_API_PROVIDERS)) {
-    const entry = stored[provider] || {};
-    const envKey = process.env[meta.envKey] || '';
-    const dbKey = entry.apiKey || '';
-    // 环境变量优先，数据库次之
-    const finalKey = envKey || dbKey;
-    const source = envKey ? 'environment' : (dbKey ? 'database' : 'none');
-    out[provider] = {
-      label: meta.label,
-      enabled: entry.enabled !== false && !!finalKey,
-      apiKeyMasked: maskApiKey(finalKey),
-      baseUrl: entry.baseUrl || meta.defaultBaseUrl,
-      source,
-      updatedAt: entry.updatedAt || null,
-    };
-  }
-  return out;
-}
-
-// 获取指定 provider 的明文 API Key（仅服务端内部使用，不通过 API 返回）
-function getApiKey(provider) {
-  const p = String(provider || '').toLowerCase();
-  const meta = SUPPORTED_API_PROVIDERS[p];
-  if (!meta) return null;
-  const envKey = process.env[meta.envKey] || '';
-  if (envKey) return { apiKey: envKey, baseUrl: meta.defaultBaseUrl, provider: p };
-  const stored = getSystemSetting('api_keys', {}).value || {};
-  const entry = stored[p] || {};
-  if (entry.apiKey) return { apiKey: entry.apiKey, baseUrl: entry.baseUrl || meta.defaultBaseUrl, provider: p };
-  return null;
-}
-
-function setApiKey(provider, apiKey, options = {}) {
-  const p = String(provider || '').toLowerCase();
-  const meta = SUPPORTED_API_PROVIDERS[p];
-  if (!meta) throw new Error('不支持的 provider: ' + provider);
-  const stored = getSystemSetting('api_keys', {}).value || {};
-  const next = {
-    ...stored,
-    [p]: {
-      apiKey: String(apiKey || '').trim(),
-      baseUrl: String(options.baseUrl || '').trim() || meta.defaultBaseUrl,
-      enabled: options.enabled !== false,
-      updatedAt: Date.now(),
-    },
-  };
-  setSystemSetting('api_keys', next);
-  return getApiKeys()[p];
-}
-
-function deleteApiKey(provider) {
-  const p = String(provider || '').toLowerCase();
-  if (!SUPPORTED_API_PROVIDERS[p]) return false;
-  const stored = getSystemSetting('api_keys', {}).value || {};
-  if (!stored[p]) return false;
-  delete stored[p];
-  setSystemSetting('api_keys', stored);
-  return true;
-}
-
 // B5 拆分：建议股数计算。OPEN/ADD 用风险预算；REDUCE/CLOSE 用持仓百分比。
 // D1 升级为 V2：应用 tranchePct（用户配置）+ 流动性约束 + 累计风险约束。
 function computeRecommendedShares(executionAction, ctx) {
@@ -2312,6 +2178,23 @@ function buildPersonaDecision({ analysis, profileId, position, market, liveQuote
     name: liveQuote?.name || analysis?.name || '',
     isLeveragedPair,
   });
+  const quantCover = (broadMarket[market] && commonEquityOk)
+    ? getQuantMfSymbolDecision(db, market, symUpper)
+    : null;
+  if (quantCover && quantCover.covered) {
+    decision = applyQuantMfStrategyDecision({
+      db,
+      decision,
+      analysis,
+      market,
+      symUpper,
+      position,
+      liveQuote,
+      riskConfig,
+      commonEquityOk,
+      isLeveragedPair,
+    });
+  } else {
   const leaderSnapshot = broadMarket[market] && commonEquityOk
     ? leaderReader(db, market, 'stock')(analysis.symbol)
     : null;
@@ -2445,6 +2328,16 @@ function buildPersonaDecision({ analysis, profileId, position, market, liveQuote
       };
     }
   }
+  const fallbackWhy = isLeveragedPair
+    ? '2 倍杠杆 ETF 留在 ETF 追踪页处理'
+    : !broadMarket[market]
+      ? '多因子主策略仅覆盖港美普通股'
+      : !commonEquityOk
+        ? '非港美普通股'
+        : (quantCover?.reason || '暂无有效多因子截面快照');
+  decision.algorithm = buildQuantAlgorithmMeta(market, symUpper, null, fallbackWhy);
+  decision.quantMf = quantCover || null;
+  }
   decision.stagePlan = buildStockStagePricePlan({
     decision,
     strategy: analysis?.signalProfiles?.profiles?.[profileId]?.strategy || null,
@@ -2457,7 +2350,9 @@ function buildPersonaDecision({ analysis, profileId, position, market, liveQuote
 // C2: Surface at most top 1–2 highest-conviction actionable buy opportunities per day; sells are never throttled.
 function enforceDailyLowFrequencyBuyQuota(results, maxBuysPerDay = 2) {
   if (!results || typeof results !== 'object') return results;
-  const entries = Object.entries(results).map(([symbol, row]) => ({
+  const entries = Object.entries(results)
+    .filter(([, row]) => row?.swingDecision?.algorithm?.isFallback !== false)
+    .map(([symbol, row]) => ({
     symbol,
     actionable: row?.swingDecision?.actionable === true,
     executionAction: row?.swingDecision?.executionAction,
@@ -2468,6 +2363,7 @@ function enforceDailyLowFrequencyBuyQuota(results, maxBuysPerDay = 2) {
   for (const [symbol, row] of Object.entries(results)) {
     const sw = row?.swingDecision;
     if (!sw || !sw.actionable || !['OPEN', 'ADD'].includes(sw.executionAction)) continue;
+    if (sw.algorithm && sw.algorithm.isFallback === false) continue;
     if (allowed.has(symbol)) continue;
     const held = sw.position?.hasPosition === true;
     const meta = held ? STOCK_EXECUTION_ACTION_META.HOLD : STOCK_OPPORTUNITY_STAGE_META.BLOCKED;
@@ -2517,7 +2413,15 @@ export function executeRadarDirectBuy({
   if (!broadMarket[mkt]) throw new Error('仅支持港股、美股普通股直接下单归入持仓');
   if (!sym) throw new Error('无效股票代码');
   const isLeveragedPair = Boolean(_getActiveEtfPairMap()[sym]);
-  if (!isCommonEquityCandidate({ symbol: sym, market: mkt, isLeveragedPair })) {
+  const hasAudit = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='radar_v2_asset_audit'").get());
+  const hasUniverse = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='radar_universe_members'").get());
+  const assetCategory = hasAudit
+    ? (db.prepare('SELECT asset_category FROM radar_v2_asset_audit WHERE market=? AND symbol=?').get(mkt, sym)?.asset_category || null)
+    : null;
+  const universeName = hasUniverse
+    ? (db.prepare('SELECT name FROM radar_universe_members WHERE market=? AND symbol=?').get(mkt, sym)?.name || '')
+    : '';
+  if (!isCommonEquityCandidate({ symbol: sym, market: mkt, name: universeName, isLeveragedPair, assetCategory })) {
     throw new Error('2 倍杠杆 ETF 与非普通股不支持在机会雷达直接建仓');
   }
   const qty = Number(shares);
@@ -2562,7 +2466,7 @@ export function executeRadarDirectBuy({
           ORDER BY date ASC
         `).all(mkt, sym);
         for (const r of radarRows) {
-          insertKline.run(sym, mkt, r.date, r.open, r.high, r.low, r.close, r.volume || 0, createdAt);
+          insertKline.run(sym, mkt, r.date, r.open, r.high, r.low, r.close, r.volume || 0);
         }
       }
     } catch {}
@@ -2591,7 +2495,6 @@ export function executeRadarDirectBuy({
   })();
 
   warmWatchlistSymbol(sym, mkt)
-    .then(() => analyzeAll())
     .catch(err => console.error('[radar-direct-buy] warmup/analyze error:', err.message));
 
   return {
@@ -2613,78 +2516,48 @@ function attachCurrentDecision(result, sym, mkt) {
   const liveQuote = quote ? { name: quote.name || null, price: Number.isFinite(Number(quote.price)) ? Number(quote.price) : null, quoteTs: quote.quoteTs || latestStock?.ts || null, observationId: quote.observationId || null, providerTime: quote.providerTime || null, providerDate: providerTradeDate(quote.providerTime, mkt) || null, providerLagMinutes:quote.providerLagMinutes??null, isRealtime:!!quote.isRealtime, stale: !!quote.stale, source: quote.source || null, error:quote.error||null } : null;
   if (!result || result.error || !hasCurrentStockSignalContract(result)) {
     const swingDecision = attachStockDecisionPresentation(applyCriticalDataGate(null, { result, quote: liveQuote, market:mkt }));
-    const personaVerdicts = buildStockPersonaVerdicts({ signalProfiles:result?.signalProfiles, opportunityModel:result?.opportunityModel, swingDecision });
-    return { ...(result || { symbol:sym, market:mkt, error:'analysis unavailable' }), swingDecision, personaVerdicts, liveQuote, priceRisk: [] };
+    return { ...(result || { symbol:sym, market:mkt, error:'analysis unavailable' }), swingDecision, liveQuote, priceRisk: [] };
   }
+  const effectiveProfileId = FORMAL_SIGNAL_PROFILE_ID;
   const position = { symbol: sym, shares: 0, cost: 0, ...computePositionFromEvents(sym) };
   stockProfileState.reconcileBinding(sym, mkt, position, { source:'existing_position' });
   const selection = stockProfileState.resolveForPosition(sym, position);
-  position.protection = { profileId:selection.binding?.profile_id, invalidation:selection.binding?.invalidation_price ?? null };
+  position.protection = { profileId:effectiveProfileId, invalidation:selection.binding?.invalidation_price ?? null };
   const selectedProfiles = Object.fromEntries(Object.entries(result.signalProfiles?.profiles || {}).map(([id, profile]) => [id, {
     ...profile,
-    formalActionEligible: id === selection.effectiveProfileId,
+    formalActionEligible: id === effectiveProfileId,
   }]));
   const signalProfiles = {
     ...(result.signalProfiles || {}),
     profiles: selectedProfiles,
-    requestedProfileId: selection.requestedProfileId,
-    effectiveProfileId: selection.effectiveProfileId,
-    selectorEnabled: selection.selectorEnabled,
+    requestedProfileId: effectiveProfileId,
+    effectiveProfileId,
+    selectorEnabled: false,
     actionPolicy: 'single_active_profile',
-    lockedByPosition: selection.lockedByPosition,
+    lockedByPosition: position.shares > 0,
     positionBinding: selection.binding || null,
     preference: selection.preference,
   };
   const decisionAnalysis = { ...result, signalProfiles };
-  const baselineContext = buildSwingDecisionContext(decisionAnalysis, position, { profileId:selection.effectiveProfileId });
+  const baselineContext = buildSwingDecisionContext(decisionAnalysis, position, { profileId:effectiveProfileId });
   const priceRisk = computePriceRisk(decisionAnalysis, position);
   const executionRisk = computeExecutionRiskScore({ result:decisionAnalysis, swingDecision:baselineContext, priceRisk });
   const riskConfig = getRiskConfig();
   const earnings = getEarningsSummary(sym, mkt);
   const groupRisk = getGroupRiskOverlay(sym, mkt);
-  const profileDecisions = {};
-  for (const profileId of ['responsive', 'balanced', 'confirmed']) {
-    profileDecisions[profileId] = buildPersonaDecision({
-      analysis:decisionAnalysis, profileId, position, market:mkt,
-      liveQuote, executionRisk, riskConfig, earnings, groupRisk,
-    });
-  }
-  const finalDecision = profileDecisions[selection.effectiveProfileId] || profileDecisions.balanced;
+  const finalDecision = buildPersonaDecision({
+    analysis:decisionAnalysis, profileId:effectiveProfileId, position, market:mkt,
+    liveQuote, executionRisk, riskConfig, earnings, groupRisk,
+  });
+  const profileDecisions = { [effectiveProfileId]: finalDecision };
   if (position.shares > 0 && selectedStockStrategy(decisionAnalysis)?.dataQuality?.level === 'ok') {
     const binding = stockProfileState.retainInvalidation(sym, {
-      profileId:selection.effectiveProfileId, invalidation:finalDecision.zones?.invalidation, asOfDate:result.asOfDate,
+      profileId:effectiveProfileId, invalidation:finalDecision.zones?.invalidation, asOfDate:result.asOfDate,
     });
     signalProfiles.positionBinding = binding || signalProfiles.positionBinding;
   }
-  const personaVerdicts = buildStockPersonaVerdicts({
-    signalProfiles,
-    profileDecisions,
-    activeProfileId: selection.effectiveProfileId,
-  });
 
-  return { ...result, signalProfiles, profileDecisions, swingDecision: finalDecision, personaVerdicts, executionRisk, liveQuote, priceRisk, earnings, groupRisk };
-}
-
-// 后验可靠度只在实验室按需装配，不进入 /stock-analysis 或正式动作链。
-async function buildResearchRankingSnapshot(selectedMarket, response) {
-  const snapshot = {};
-  for (const [symbol, analysis] of Object.entries(latestAnalysis || {})) {
-    if (selectedMarket && String(analysis?.market || '').toUpperCase() !== selectedMarket) continue;
-    snapshot[symbol] = analysis;
-    if (!analysis || analysis.error || !hasCurrentStockSignalContract(analysis)) continue;
-    // Cold reliability estimates replay history. Let other HTTP requests run
-    // between symbols, and stop if the reader has left the report.
-    await new Promise(resolve => setImmediate(resolve));
-    if (response.destroyed) break;
-    const market = String(analysis.market || 'US').toUpperCase();
-    const reliability = getCachedActionReliability(symbol, market, analysis);
-    const scoreResult = computeCompositeScore({ analysis, reliability, executionRisk:analysis.executionRisk || null });
-    snapshot[symbol] = {
-      ...analysis,
-      swingDecision:{ ...(analysis.swingDecision || {}), scoreFactors:scoreResult.factors },
-    };
-  }
-  return snapshot;
+  return { ...result, signalProfiles, profileDecisions, swingDecision: finalDecision, executionRisk, liveQuote, priceRisk, earnings, groupRisk };
 }
 // D7: 执行风险分 R 计算 —— 综合多维度风险信号输出 0-100 分。
 // v2.0 去重（2026-07-28）：移除与质量乘数因子重复计分的维度，仅保留独立执行风险。
@@ -2911,137 +2784,12 @@ function logSignalSnapshot(results) {
     }
   });
   tx(Object.entries(results || {}));
-  if (process.env.STOCK_ENTRY_ALPHA_CAPTURE_ENABLED !== '0') {
-    try { freezeEntryObservations(results, now); }
-    catch (error) {
-      console.error('[entry-alpha] observation capture', error.message);
-      try { recordObservationFailure(db,{reason:error.message,source:'entry_observation_batch'}); } catch {}
-    }
-    followUpExitedEntryPrices().catch(error => console.error('[entry-alpha] exited price follow-up', error.message));
-  }
-  try {
-    const shadow = recordScenarioShadowSnapshots({
-      db,
-      results,
-      engineVersion: SIGNAL_ENGINE_VERSION,
-      completedDateForMarket: market => lastCompletedTradingDate(market),
-      capturedAt: now,
-    });
-    if (shadow.inserted > 0) console.log(`[scenario-shadow] frozen ${shadow.inserted} post-close observations`);
-    const collection = recordScenarioCollectionRuns({
-      db,
-      snapshotSummary: shadow,
-      engineVersion: SIGNAL_ENGINE_VERSION,
-      capturedAt: now,
-    });
-    if (collection.recorded > 0) console.log(`[scenario-shadow] collection health updated for ${collection.recorded} market-day runs`);
-  } catch (e) { console.error('[scenario-shadow] snapshot', e.message); }
   try {
     const profileShadow = recordSignalProfileSnapshots(results, now);
     if (profileShadow.inserted > 0) console.log(`[signal-profiles] frozen ${profileShadow.inserted} profile observations`);
   } catch (e) { console.error('[signal-profiles] snapshot', e.message); }
   scheduleOutcomeEvaluation();
-  scheduleMeanReversionOutcomeAccrual();
-  scheduleFeatureSnapshotOutcomeAccrual();
-  scheduleScenarioShadowAccrual();
   scheduleProfileShadowAccrual();
-}
-
-// Research-only capture after the formal log transaction. Its failure cannot
-// roll back or alter formal actions. No historical day is reconstructed here.
-function freezeEntryObservations(results, observedAt) {
-  const watched=db.prepare('SELECT market,symbol,group_key FROM stock_watchlist').all();
-  const logFor=db.prepare(`SELECT * FROM stock_signal_log WHERE market=? AND symbol=? AND date=?
-    AND sample_origin='live_frozen' AND engine_version=?`);
-  const barFor=db.prepare('SELECT date,open,high,low,close,volume FROM stock_kline WHERE symbol=? AND date=?');
-  const barsFrom=db.prepare('SELECT date,open,high,low,close,volume FROM stock_kline WHERE symbol=? AND date>=? AND date<=? ORDER BY date');
-  const firstObservation=db.prepare('SELECT MIN(as_of_date) first_date FROM stock_entry_observations WHERE market=? AND symbol=?');
-  const riskConfig=getRiskConfig();
-  for (const row of watched) {
-    const market=String(row.market || 'US').toUpperCase(), symbol=row.symbol;
-    const expectedDate=lastCompletedTradingDate(market,observedAt);
-    if (!expectedDate) continue;
-    const nextOpenAt=nextMarketOpenAt(market,Date.parse(`${expectedDate}T23:59:59Z`));
-    const analysis=results?.[symbol] || null;
-    // Give the normal post-close K-line backfill time to complete. Once the
-    // next open has passed, preserve the missing-bar exclusion instead.
-    if (analysis?.asOfDate !== expectedDate && nextOpenAt && observedAt < nextOpenAt) continue;
-    try {
-      const decision=analysis?.swingDecision || null;
-      const profile=analysis && hasCurrentStockSignalContract(analysis) ? selectedStockProfile(analysis) : null;
-      const strategy=analysis && hasCurrentStockSignalContract(analysis) ? selectedStockStrategy(analysis) : null;
-      const position=computePositionFromEvents(symbol);
-      const shares=Number(position?.shares);
-      const target=Number(position?.target_shares || 0);
-      const account=convertAccountSizeFromCny(riskConfig.accountSize,market);
-      const capacity=capacityForEntryObservation({decision,position,
-        accountSize:account,maxPositionRiskPct:riskConfig.maxPositionRiskPct});
-      const bar=barFor.get(symbol,expectedDate);
-      const log=logFor.get(market,symbol,expectedDate,SIGNAL_ENGINE_VERSION);
-      const configHash=stableHash({ engine:SIGNAL_ENGINE_VERSION,
-        profileId:profile?.profileId,profileVersion:profile?.profileVersion,
-        strategyVersion:strategy?.strategyVersion,riskConfig,earningsPolicy:getEarningsPolicy() });
-      freezeEntryObservation(db, {
-        market,symbol,asOfDate:expectedDate,analysisAsOfDate:analysis?.asOfDate || null,
-        observedAt,nextOpenAt,calendarVerified:getMarketStateFor(market).verified===true,
-        dataQualified:!!analysis && !analysis.error && hasCurrentStockSignalContract(analysis)
-          && analysis.daily !== false && decision?.signalAvailable !== false
-          && decision?.dataGate?.status === 'pass' && position?.ledgerStatus !== 'invalid'
-          && Number(bar?.close)>0,
-        dataReason:analysis?.error ? 'analysis_error' : position?.ledgerStatus === 'invalid'
-          ? 'position_ledger_invalid' : decision?.dataGate?.status || 'data_unavailable',
-        dataQuality:strategy?.dataQuality?.level || null,
-        marketState:analysis?.marketRegime?.available===true ? analysis.marketRegime.key : null,
-        engineVersion:SIGNAL_ENGINE_VERSION,profileId:profile?.profileId,
-        profileVersion:profile?.profileVersion,strategyVersion:strategy?.strategyVersion,
-        decisionConfigHash:configHash,groupKey:row.group_key || '',
-        executionAction:decision?.executionAction,
-        opportunityStage:decision?.opportunityStage || null,
-        dataGateStatus:decision?.dataGate?.status || null,
-        signalLog:log,firstLogCompleted:!!log &&
-          lastCompletedTradingDate(market,Number(log.first_signal_ts))===expectedDate,
-        positionShares:shares,targetShares:target,capacityRemaining:capacity,
-        // The live arbiter has no independent ADD cooldown gate; the v21
-        // historical simulator's cooldown is not a live eligibility rule.
-        cooldownState:'clear',priceClose:bar?.close,priceVolume:bar?.volume,
-        priceSource:bar ? 'stock_kline_first_seen' : null,source:'live_completed_daily',
-      });
-      const first=firstObservation.get(market,symbol)?.first_date;
-      if (first) captureEntryPrices(db,{market,symbol,bars:barsFrom.all(symbol,first,expectedDate),observedAt});
-    } catch (error) {
-      console.error(`[entry-alpha] ${market}:${symbol} ${error.message}`);
-      try { recordObservationFailure(db,{market,symbol,asOfDate:expectedDate,reason:error.message}); } catch {}
-    }
-  }
-}
-
-const lastExitedEntryFollowup=new Map();
-let exitedEntryFollowupInFlight=false;
-async function followUpExitedEntryPrices() {
-  if (exitedEntryFollowupInFlight) return;
-  const pending=db.prepare(`SELECT o.market,o.symbol,MIN(o.as_of_date) first_date
-    FROM stock_entry_observations o
-    LEFT JOIN stock_watchlist w ON w.symbol=o.symbol
-    WHERE w.symbol IS NULL AND o.as_of_date>=date('now','-90 days')
-    GROUP BY o.market,o.symbol`).all();
-  if (!pending.length) return;
-  exitedEntryFollowupInFlight=true;
-  try {
-    const bars=db.prepare(`SELECT date,open,high,low,close,volume FROM stock_kline
-      WHERE symbol=? AND date>=? AND date<=? ORDER BY date`);
-    for (const row of pending) {
-      const completed=lastCompletedTradingDate(row.market);
-      if (!completed || lastExitedEntryFollowup.get(`${row.market}:${row.symbol}`)===completed) continue;
-      try {
-        await backfillDailyK(row.symbol,row.market);
-        captureEntryPrices(db,{market:row.market,symbol:row.symbol,
-          bars:bars.all(row.symbol,row.first_date,completed),source:'exited_symbol_followup'});
-        lastExitedEntryFollowup.set(`${row.market}:${row.symbol}`,completed);
-      } catch (error) { recordObservationFailure(db,{market:row.market,symbol:row.symbol,
-        asOfDate:completed,reason:error.message,source:'exited_price_followup'}); }
-      await yieldToEventLoop();
-    }
-  } finally { exitedEntryFollowupInFlight=false; }
 }
 
 // Profile shadows are frozen only once the result's daily bar is the market's
@@ -3184,78 +2932,6 @@ function scheduleOutcomeEvaluation(force = false) {
 
 // A separate result ledger for intraday mean-reversion candidates.  Its outcome
 // contract is shared with formal signals, but its data never enters the formal
-// signal log, reliability model, or drift report.
-let meanReversionOutcomePromise = null;
-let lastMeanReversionOutcomeAt = 0;
-function scheduleMeanReversionOutcomeAccrual(force = false) {
-  if (meanReversionOutcomePromise) return meanReversionOutcomePromise;
-  if (!force && lastMeanReversionOutcomeAt && Date.now() - lastMeanReversionOutcomeAt < 15 * 60_000) return null;
-  const run = () => accrueMeanReversionOutcomes({
-    db,
-    getBars: symbol => getKline.all(symbol),
-    benchmarkForMarket: benchmarkFor,
-    limit: 300,
-  });
-  const pending = typeof signalReplayTaskRunner === 'function'
-    ? signalReplayTaskRunner('stock:mean-reversion-outcomes', run, { priority:'low', dedupeKey:'stock:mean-reversion-outcomes' })
-    : new Promise(resolve => setImmediate(resolve)).then(run);
-  meanReversionOutcomePromise = Promise.resolve(pending)
-    .then(result => {
-      if (result?.updated > 0) console.log(`[mean-reversion] accrued ${result.updated} outcome rows from ${result.scanned} candidates`);
-      return result;
-    })
-    .catch(e => console.error('[mean-reversion-outcomes]', e.message))
-    .finally(() => { lastMeanReversionOutcomeAt = Date.now(); meanReversionOutcomePromise = null; });
-  return meanReversionOutcomePromise;
-}
-
-let featureSnapshotOutcomePromise = null;
-let lastFeatureSnapshotOutcomeAt = 0;
-function scheduleFeatureSnapshotOutcomeAccrual(force = false) {
-  if (featureSnapshotOutcomePromise) return featureSnapshotOutcomePromise;
-  if (!force && lastFeatureSnapshotOutcomeAt && Date.now() - lastFeatureSnapshotOutcomeAt < 15 * 60_000) return null;
-  const run = () => accrueFeatureSnapshotOutcomes({
-    db,
-    getBars: symbol => getKline.all(symbol),
-    benchmarkForMarket: benchmarkFor,
-    limit: 500,
-  });
-  const pending = typeof signalReplayTaskRunner === 'function'
-    ? signalReplayTaskRunner('stock:feature-snapshot-outcomes', run, { priority:'low', dedupeKey:'stock:feature-snapshot-outcomes' })
-    : new Promise(resolve => setImmediate(resolve)).then(run);
-  featureSnapshotOutcomePromise = Promise.resolve(pending)
-    .then(result => {
-      if (result?.updated > 0) console.log(`[feature-snapshots] accrued ${result.updated} outcome rows from ${result.scanned} snapshots`);
-      return result;
-    })
-    .catch(e => console.error('[feature-snapshot-outcomes]', e.message))
-    .finally(() => { lastFeatureSnapshotOutcomeAt = Date.now(); featureSnapshotOutcomePromise = null; });
-  return featureSnapshotOutcomePromise;
-}
-
-let scenarioShadowAccrualPromise = null;
-let lastScenarioShadowAccrualAt = 0;
-function scheduleScenarioShadowAccrual(force = false) {
-  if (scenarioShadowAccrualPromise) return scenarioShadowAccrualPromise;
-  if (!force && lastScenarioShadowAccrualAt && Date.now() - lastScenarioShadowAccrualAt < 15 * 60_000) return null;
-  const run = () => accrueScenarioShadowOutcomes({
-    db,
-    getBars: symbol => getKline.all(symbol),
-    limit: 300,
-  });
-  const pending = typeof signalReplayTaskRunner === 'function'
-    ? signalReplayTaskRunner('stock:scenario-shadow-accrual', run, { priority:'low', dedupeKey:'stock:scenario-shadow-accrual' })
-    : new Promise(resolve => setImmediate(resolve)).then(run);
-  scenarioShadowAccrualPromise = Promise.resolve(pending)
-    .then(result => {
-      if (result?.updated > 0) console.log(`[scenario-shadow] accrued ${result.updated} observations (${result.matured} mature, ${result.pending} pending)`);
-      return result;
-    })
-    .catch(e => { console.error('[scenario-shadow] accrual', e.message); return null; })
-    .finally(() => { lastScenarioShadowAccrualAt = Date.now(); scenarioShadowAccrualPromise = null; });
-  return scenarioShadowAccrualPromise;
-}
-
 let profileShadowAccrualPromise = null;
 let lastProfileShadowAccrualAt = 0;
 function scheduleProfileShadowAccrual(force = false) {
@@ -4716,40 +4392,12 @@ function analyzeIntraday(sym) {
 }
 
 // ── HTTP Server ──
-async function serveScenarioDashboard(url, res) {
-  const market = (url.searchParams.get('market') || '').toUpperCase().replace(/[^A-Z]/g, '') || null;
-  const kind = (url.searchParams.get('kind') || '').replace(/[^a-z_]/gi, '') || null;
-  const state = (url.searchParams.get('state') || '').toUpperCase().replace(/[^A-Z]/g, '') || null;
-  const limit = Math.min(2000, Math.max(1, parseInt(url.searchParams.get('limit') || '1000', 10) || 1000));
-  const view = url.searchParams.get('view');
-  const dashboard = ['models','model-summary','ranking'].includes(view) ? {} : getScenarioResearchDashboard(db, { market, kind, state, limit });
-  if (view !== 'ledger' && view !== 'ranking') {
-    const latestDrift = getLatestSignalDriftReport();
-    dashboard.signalDrift = isCurrentSignalDriftReport(latestDrift) ? latestDrift : buildSignalDriftReport();
-    dashboard.signalProfiles = getSignalProfileResearchDashboard({ market });
-  }
-  if (view !== 'ledger' && view !== 'model-summary') {
-    const snapshot = await buildResearchRankingSnapshot(market, res);
-    if (res.destroyed) return;
-    dashboard.researchRanking = summarizeResearchRankingFactors(snapshot, { market });
-  }
-  res.writeHead(200, { 'Content-Type':'application/json' });
-  res.end(JSON.stringify(dashboard));
-}
-
 export function stockHandler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS, POST");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
   res.setHeader("Cache-Control", "no-store");
   if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
-
-  if (new URL(req.url, "http://localhost").pathname === "/vendor/echarts.min.js") {
-    const ef = join(PROJECT_ROOT, "vendor", "echarts.min.js");
-    if (existsSync(ef)) { res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "public, max-age=86400" }); res.end(readFileSync(ef)); }
-    else { res.writeHead(404); res.end("not found"); }
-    return;
-  }
 
   const url = new URL(req.url, "http://localhost");
 
@@ -4821,19 +4469,8 @@ export function stockHandler(req, res) {
     return;
   }
 
-  if (url.pathname === "/stock/minute-bars") {
-    const symbol = String(url.searchParams.get("symbol") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-    const minutes = Math.max(15, Math.min(30 * 24 * 60, parseInt(url.searchParams.get("minutes") || "1440", 10)));
-    if (!symbol) { res.writeHead(400, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "need symbol" })); return; }
-    const since = Date.now() - minutes * 60_000;
-    const rows = db.prepare(`SELECT symbol,market,session_date,minute_key,minute_start,open,high,low,close,volume,tick_count,last_observed_at,source
-      FROM stock_minute_bars WHERE symbol=? AND minute_start>=? ORDER BY minute_start`).all(symbol, since);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ symbol, minutes, bars: rows })); return;
-  }
-
-  if (url.pathname === "/stock" || url.pathname === "/semiconductor") {
-    const semiFile = join(PROJECT_ROOT, "dashboard-semi.html");
+  if (url.pathname === "/stock") {
+    const semiFile = join(__dirname, "dashboard-semi.html");
     if (existsSync(semiFile)) { const html = readFileSync(semiFile, "utf-8"); res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }); res.end(html); }
     else { res.writeHead(404); res.end("semi dashboard not found"); }
     return;
@@ -4858,21 +4495,6 @@ export function stockHandler(req, res) {
         const mkt = (row.market || "US").toUpperCase();
         results[row.symbol] = attachCurrentDecision(rawResults[row.symbol], row.symbol, mkt);
       }
-      try {
-        recordMeanReversionObservations({
-          db,
-          results,
-          marketStateFor: getMarketStateFor,
-          marketDateFor: marketLocalToday,
-        });
-      } catch (e) { console.error('[mean-reversion] initial observation', e.message); }
-      try {
-        recordLiveFeatureSnapshots({
-          db,
-          results,
-          completedDateForMarket: lastCompletedTradingDate,
-        });
-      } catch (e) { console.error('[feature-snapshots] initial capture', e.message); }
       enforceDailyLowFrequencyBuyQuota(results);
       commitLatestAnalysis(results);
       try { logSignalSnapshot(results); } catch (e) { console.error("[signal-log]", e.message); }
@@ -4963,195 +4585,6 @@ export function stockHandler(req, res) {
     return;
   }
 
-  // 分组风险查询端点
-  if (url.pathname === '/stock/group-risk') {
-    const symbol=String(url.searchParams.get('symbol') || '').toUpperCase().replace(/[^A-Z0-9]/g,'');
-    const watch=symbol ? db.prepare('SELECT market FROM stock_watchlist WHERE symbol=?').get(symbol) : null;
-    const market=String(url.searchParams.get('market') || watch?.market || 'US').toUpperCase();
-    if (!symbol) { res.writeHead(400,{"Content-Type":"application/json"}); res.end(JSON.stringify({error:'symbol required'})); return; }
-    res.writeHead(200,{"Content-Type":"application/json"}); res.end(JSON.stringify(getGroupRiskOverlay(symbol,market))); return;
-  }
-
-  if (url.pathname === "/stock/api-keys") {
-    if (req.method === 'POST') {
-      let body = '';
-      req.on('data', c => body += c);
-      req.on('end', () => {
-        try {
-          const j = JSON.parse(body || '{}');
-          const provider = String(j.provider || '').toLowerCase();
-          const action = String(j.action || 'save').toLowerCase();
-          if (action === 'delete') {
-            const deleted = deleteApiKey(provider);
-            res.writeHead(200, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ ok: deleted, apiKeys: getApiKeys() }));
-            return;
-          }
-          // save
-          if (!j.apiKey || typeof j.apiKey !== 'string') {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "apiKey 必填" }));
-            return;
-          }
-          const entry = setApiKey(provider, j.apiKey, { baseUrl: j.baseUrl, enabled: j.enabled });
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: true, entry, apiKeys: getApiKeys() }));
-        } catch (e) {
-          res.writeHead(400, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: e.message }));
-        }
-      });
-      return;
-    }
-    // GET：返回所有 provider 状态（apiKeyMasked，不回传明文）
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ apiKeys: getApiKeys(), supported: SUPPORTED_API_PROVIDERS }));
-    return;
-  }
-
-  if (url.pathname === "/stock/signal-replay-status") {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(getHistoricalReplayStatus()));
-    return;
-  }
-
-  if (url.pathname === "/stock/scenario-research/status") {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(getScenarioShadowStatus(db)));
-    return;
-  }
-
-  if (url.pathname === "/stock/scenario-research/observations") {
-    const symbol = (url.searchParams.get("symbol") || "").toUpperCase().replace(/[^A-Z0-9]/g, "") || null;
-    const market = (url.searchParams.get("market") || "").toUpperCase().replace(/[^A-Z]/g, "") || null;
-    const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get("limit") || "80", 10) || 80));
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ status: getScenarioShadowStatus(db), observations: getScenarioShadowObservations(db, { symbol, market, limit }) }));
-    return;
-  }
-
-  if (url.pathname === "/stock/scenario-research/coverage") {
-    const limit = Math.min(180, Math.max(1, parseInt(url.searchParams.get("limit") || "40", 10) || 40));
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(getScenarioResearchCollectionCoverage(db, { limit })));
-    return;
-  }
-
-  if (url.pathname === "/stock/scenario-research/dashboard") {
-    return serveScenarioDashboard(url, res).catch(() => {
-      if (res.destroyed) return;
-      res.writeHead(500, { "Content-Type":"application/json" });
-      res.end(JSON.stringify({ error:'scenario_dashboard_unavailable' }));
-    });
-  }
-
-  if (url.pathname === "/stock/scenario-research/summary") {
-    const symbol = (url.searchParams.get("symbol") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-    const market = (url.searchParams.get("market") || "").toUpperCase().replace(/[^A-Z]/g, "") || null;
-    if (!symbol) { res.writeHead(400, { "Content-Type":"application/json" }); res.end(JSON.stringify({ error:'symbol required' })); return; }
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(getScenarioResearchSymbolSummary({ symbol, market })));
-    return;
-  }
-
-  if (url.pathname === "/stock/scenario-research/accrue") {
-    if (req.method !== 'POST') { res.writeHead(405, { "Content-Type":"application/json" }); res.end(JSON.stringify({ error:'POST required' })); return; }
-    const pending = scheduleScenarioShadowAccrual(true);
-    Promise.resolve(pending).catch(error => console.error('[scenario-shadow] manual accrual', error.message));
-    res.writeHead(202, { "Content-Type":"application/json" });
-    res.end(JSON.stringify({ ok:true, queued:true, status:getScenarioShadowStatus(db) }));
-    return;
-  }
-
-  if (url.pathname === "/stock/signal-replay-rebuild") {
-    if (req.method !== 'POST') { res.writeHead(405, { "Content-Type":"application/json" }); res.end(JSON.stringify({error:'POST required'})); return; }
-    const markets = replayMarkets((url.searchParams.get('markets') || 'US,HK,CN').split(','));
-    const days = Math.max(120, Math.min(600, parseInt(url.searchParams.get('days') || '320', 10) || 320));
-    const run = () => rebuildHistoricalSignalReplay({ markets, days });
-    const pending = typeof signalReplayTaskRunner === 'function'
-      ? signalReplayTaskRunner('stock:historical-replay', run, { priority:'low', dedupeKey:'stock:historical-replay' })
-      : run();
-    Promise.resolve(pending).catch(error => console.error('[signal-replay]', error.message));
-    res.writeHead(202, { "Content-Type":"application/json" });
-    res.end(JSON.stringify({ ok:true, queued:true, markets, days, status:getHistoricalReplayStatus() }));
-    return;
-  }
-
-  if (url.pathname === "/stock/backtest") {
-    const symbol = (url.searchParams.get("symbol") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-    if (!symbol) { res.writeHead(400, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "need symbol" })); return; }
-    const w = db.prepare("SELECT symbol, market FROM stock_watchlist WHERE symbol = ?").get(symbol) || { symbol, market: url.searchParams.get("market") || "US" };
-    const days = parseInt(url.searchParams.get("days") || "320", 10);
-    const out = backtestSymbol(w.symbol, (w.market || "US").toUpperCase(), days);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(out));
-    return;
-  }
-
-  if (url.pathname === "/stock/backtest-summary") {
-    const days = parseInt(url.searchParams.get("days") || "320", 10);
-    const ratio = Math.max(0.5, Math.min(0.85, parseFloat(url.searchParams.get("train") || "0.7")));
-    const out = backtestDashboardSummary(days, ratio);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(out));
-    return;
-  }
-
-  if (url.pathname === "/stock/policy-backtest") {
-    const days = Math.max(120, Math.min(600, parseInt(url.searchParams.get("days") || "600", 10)));
-    const out = policyBacktestDashboard(days);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(out));
-    return;
-  }
-
-  // 研究端点：仅 Shadow/研究控制台使用，不影响正式信号。
-  // /lab/* is retained temporarily so a stale browser tab cannot lose its view.
-  if (url.pathname === "/stock/signal-family-audit") {
-    const days = Math.max(120, Math.min(600, parseInt(url.searchParams.get("days") || "320", 10)));
-    const ratio = Math.max(0.5, Math.min(0.85, parseFloat(url.searchParams.get("train") || "0.7")));
-    const out = buildSignalFamilyAudit(days, ratio);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(out));
-    return;
-  }
-
-  if (url.pathname === "/stock/walk-forward") {
-    const symbol = (url.searchParams.get("symbol") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-    if (!symbol) { res.writeHead(400, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "need symbol" })); return; }
-    const w = db.prepare("SELECT symbol, market FROM stock_watchlist WHERE symbol = ?").get(symbol) || { symbol, market: url.searchParams.get("market") || "US" };
-    const days = parseInt(url.searchParams.get("days") || "320", 10);
-    const ratio = Math.max(0.5, Math.min(0.85, parseFloat(url.searchParams.get("train") || "0.7")));
-    const out = walkForwardSymbol(w.symbol, (w.market || "US").toUpperCase(), days, ratio);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(out));
-    return;
-  }
-
-  if (url.pathname === "/stock/action-eval") {
-    const symbol = (url.searchParams.get("symbol") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-    if (!symbol) { res.writeHead(400, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "need symbol" })); return; }
-    const w = db.prepare("SELECT symbol, market FROM stock_watchlist WHERE symbol = ?").get(symbol) || { symbol, market: url.searchParams.get("market") || "US" };
-    const days = parseInt(url.searchParams.get("days") || "320", 10);
-    const ratio = Math.max(0.5, Math.min(0.85, parseFloat(url.searchParams.get("train") || "0.7")));
-    const out = evaluateActionReliability(w.symbol, (w.market || "US").toUpperCase(), days, ratio);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(out));
-    return;
-  }
-
-  if (url.pathname === "/stock/signal-log") {
-    const symbol = (url.searchParams.get("symbol") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-    const limit = Math.min(500, Math.max(1, parseInt(url.searchParams.get("limit") || "80", 10)));
-    const origin = url.searchParams.get('origin') || LIVE_FROZEN_ORIGIN;
-    const rows = symbol
-      ? db.prepare("SELECT * FROM stock_signal_log WHERE symbol = ? AND sample_origin=? ORDER BY date DESC LIMIT ?").all(symbol, origin, limit)
-      : db.prepare("SELECT * FROM stock_signal_log WHERE sample_origin=? ORDER BY date DESC, symbol ASC LIMIT ?").all(origin, limit);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(rows));
-    return;
-  }
-
   if (url.pathname === "/stock/signal-lifecycle") {
     const symbol=(url.searchParams.get("symbol")||"").toUpperCase().replace(/[^A-Z0-9]/g,"");
     const limit=Math.min(120,Math.max(1,parseInt(url.searchParams.get("limit")||"30",10)));
@@ -5199,133 +4632,6 @@ export function stockHandler(req, res) {
     }));
     return;
   }
-
-  if (url.pathname === "/stock/signal-performance") {
-    const symbol = (url.searchParams.get("symbol") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-    const direction = Math.max(-1, Math.min(1, parseInt(url.searchParams.get("direction") || "0", 10) || 0));
-    evaluateSignalOutcomes();
-    res.writeHead(200, { "Content-Type": "application/json" });
-    const overall = getForwardSignalPerformance(symbol || null, direction);
-    if (!direction) {
-      overall.byDirection = {
-        long: getForwardSignalPerformance(symbol || null, 1),
-        defensive: getForwardSignalPerformance(symbol || null, -1),
-      };
-      overall.shadowFilteredLong = getShadowSignalPerformance(symbol || null);
-    }
-    res.end(JSON.stringify(overall));
-    return;
-  }
-
-  if (url.pathname === "/stock/signal-drift-report") {
-    const force = url.searchParams.get('refresh') === '1';
-    const respond = report => { res.writeHead(200, { "Content-Type":"application/json" }); res.end(JSON.stringify(report || {status:'insufficient',reason:'尚未生成周报'})); };
-    if (force) refreshSignalDriftReport({force:true}).then(respond).catch(error => { res.writeHead(500,{"Content-Type":"application/json"});res.end(JSON.stringify({error:error.message})); });
-    else {
-      const latest = getLatestSignalDriftReport();
-      respond(isCurrentSignalDriftReport(latest) ? latest : buildSignalDriftReport());
-    }
-    return;
-  }
-
-  // === 盘前/盘中/盘后联动分析 ===
-  // 把三段价格串成一条 session 链，判断扩展时段异动对盘中信号的影响。
-  if (url.pathname === "/stock/session-bridge") {
-    try {
-      const symbol = (url.searchParams.get("symbol") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-      if (!symbol) { res.writeHead(400, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "need symbol" })); return; }
-      const w = getWatchlist().find(x => x.symbol === symbol);
-      const mkt = w?.market || "US";
-      if (mkt !== "US") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ symbol, market: mkt, applicable: false, note: "仅美股支持扩展时段联动分析" }));
-        return;
-      }
-      const analysis = getLatestAnalysis()[symbol] || null;
-      const quote = latestStock?.[symbol] || null;
-      const regularPrice = quote?.price != null ? Number(quote.price) : null;
-      const changePct = quote?.changePct != null ? Number(quote.changePct) : null;
-      const atr = analysis?.atr;
-      const atrPct = atr && regularPrice > 0 ? atr / regularPrice * 100 : null;
-
-      // 扩展时段数据（从 _extCache 或直接调用）
-      let ext = null;
-      try {
-        // 复用 /stock/extended 的缓存逻辑：直接读取 _extCache
-        const extAll = _extCache?.data || {};
-        ext = extAll[symbol] || null;
-      } catch {}
-
-      const extPrice = ext?.extPrice != null ? Number(ext.extPrice) : null;
-      const extPct = ext?.extPct != null ? Number(ext.extPct) : null;
-      const extSession = ext?.extSession || null; // 'pre' | 'post'
-      const riskOverlay = ext?.riskOverlay || null;
-
-      // 信号方向
-      const swing = analysis?.swingDecision || null;
-      const executionAction = swing?.executionAction || null;
-      const opportunityStage = swing?.opportunityStage || null;
-      const isLongSignal = ["OPEN","ADD"].includes(executionAction);
-      const isShortSignal = ["REDUCE","CLOSE"].includes(executionAction) || opportunityStage === 'RISK_OFF';
-
-      // 联动判断
-      let bridge = { applicable: false };
-      if (extPrice != null && extPct != null && regularPrice != null) {
-        const gapVsRegular = (extPrice - regularPrice) / regularPrice * 100;
-        const extMoveSignificant = atrPct != null ? Math.abs(extPct) > atrPct * 0.5 : Math.abs(extPct) > 1.5;
-        const sameDirection = (isLongSignal && extPct > 0) || (isShortSignal && extPct < 0);
-        const againstSignal = (isLongSignal && extPct < -1) || (isShortSignal && extPct > 1);
-
-        let assessment = "neutral";
-        let label = "扩展时段波动正常";
-        if (againstSignal) {
-          assessment = "warning";
-          label = isLongSignal ? "盘后回撤，接近失效风险" : "盘后反弹，可能错过更好出场点";
-        } else if (sameDirection && extMoveSignificant) {
-          assessment = "confirming";
-          label = isLongSignal ? "盘后延续走强，信号获强化" : "盘后继续走弱，信号获强化";
-        } else if (extMoveSignificant) {
-          assessment = "volatile";
-          label = "扩展时段波动较大但方向不明";
-        }
-
-        // 止损/止盈影响
-        let stopImpact = null;
-        const activeInvalidation = Number(swing?.zones?.invalidation);
-        if (Number.isFinite(activeInvalidation) && activeInvalidation > 0) {
-          const distToStop = Math.abs(regularPrice - activeInvalidation) / regularPrice * 100;
-          if (isLongSignal && extPct < 0 && distToStop < Math.abs(extPct) * 1.5) {
-            stopImpact = { level: "danger", label: "盘后跌幅接近止损位" };
-          } else if (isLongSignal && extPct < 0 && distToStop < Math.abs(extPct) * 3) {
-            stopImpact = { level: "caution", label: "盘后回撤，距止损位较近" };
-          }
-        }
-
-        bridge = {
-          applicable: true,
-          regularPrice, changePct,
-          extPrice, extPct, extSession,
-          atrPct,
-          gapVsRegular: +gapVsRegular.toFixed(2),
-          extMoveSignificant,
-          sameDirection, againstSignal,
-          assessment, label,
-          stopImpact,
-          signalAction: action,
-          signalState,
-          riskOverlay: riskOverlay ? { severity: riskOverlay.severity, label: riskOverlay.label } : null,
-        };
-      }
-
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ symbol, market: mkt, ...bridge }));
-    } catch (e) {
-      res.writeHead(500, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: e.message }));
-    }
-    return;
-  }
-
 
   if (url.pathname === "/stock-watchlist") {
     if (req.method === "POST") {
@@ -5471,49 +4777,7 @@ export function stockHandler(req, res) {
     res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(rows)); return;
   }
 
-  if (url.pathname === "/stock/signal-profile") {
-    if (req.method === 'GET') {
-      const symbol = String(url.searchParams.get('symbol') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-      const position = symbol ? computePositionFromEvents(symbol) : null;
-      const selection = stockProfileState.resolveForPosition(symbol, position);
-      res.writeHead(200, { 'Content-Type':'application/json' });
-      // analysisEffective：当前分析缓存中未持仓标的实际生效的人格（前端保存后轮询此字段确认已生效）
-      res.end(JSON.stringify({ ok:true, catalog:stockProfileState.getCatalog(), analysisEffective:latestAnalysisEffectiveProfile(), ...selection }));
-      return;
-    }
-    if (req.method === 'POST') {
-      let body = ''; req.on('data', chunk => body += chunk); req.on('end', () => {
-        try {
-          const input = JSON.parse(body || '{}');
-          const symbol = String(input.symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-          if (symbol && computePositionFromEvents(symbol).shares > 0) {
-            res.writeHead(409, { 'Content-Type':'application/json' });
-            return res.end(JSON.stringify({ error:'持仓已绑定既有人格；请先平仓，或使用后续提供的显式迁移流程。' }));
-          }
-          const saved = stockProfileState.setPreference({ symbol, profileId:input.profileId, source:'api' });
-          const selection = stockProfileState.resolveForPosition(symbol, symbol ? computePositionFromEvents(symbol) : null);
-          // 三套人格指标与策略已随每轮分析一并计算。切换只重绑正式人格并
-          // 重跑本地仲裁，不重复抓行情/新闻，也不把同一行情写成第二条样本。
-          const cacheUpdate = rebindCachedProfileSelection();
-          res.writeHead(200, { 'Content-Type':'application/json' });
-          return res.end(JSON.stringify({ ok:true, saved, cacheUpdate, analysisEffective:latestAnalysisEffectiveProfile(), ...selection }));
-        } catch (error) {
-          res.writeHead(400, { 'Content-Type':'application/json' });
-          return res.end(JSON.stringify({ error:error.message }));
-        }
-      });
-      return;
-    }
-    res.writeHead(405); res.end(); return;
-  }
-
   if (url.pathname === "/stock-positions") {
-    if (req.method === "POST") {
-      // 持仓状态已改为由操作事件推算，不再支持手动编辑。保留 POST 返回 410 提示。
-      res.writeHead(410, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "持仓状态由操作事件推算，请通过 /stock/trade-events 录入买卖事件。" }));
-      return;
-    }
     // GET：从 stock_trade_events 推算所有持仓（唯一数据源）
     const rows = computeAllPositionsFromEvents();
     res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(rows)); return;
@@ -5592,19 +4856,12 @@ export function stockHandler(req, res) {
       });
       return;
     }
-    if (req.method === "DELETE") {
-      res.writeHead(410, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "操作事件不可物理删除，请使用 POST /stock/trade-events/void 作废并保留审计链。" }));
-      return;
-    }
     // GET：返回指定 symbol 的操作事件历史（stock_trade_events 唯一数据源），按日期倒序
     const symbol = String(url.searchParams.get("symbol") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (!symbol) { res.writeHead(400); res.end(JSON.stringify({ error: "missing symbol" })); return; }
     const events = getTradeEventStream(symbol).reverse().slice(0, 200); // 倒序，最多 200 条
     res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(events)); return;
   }
-
-  if (url.pathname === "/health") { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ ok: true })); return; }
 
   res.writeHead(404); res.end();
 }
@@ -5675,27 +4932,6 @@ export async function analyzeAll() {
       try { recordRuntimeMetric({ endpoint: `func:attachCurrentDecision:${row.symbol}`, durationMs: elapsed, statusCode: 200 }); } catch {}
       await yieldToEventLoop();
     }
-    // Collect a version-stable, intraday RSI6 observation cohort only after a
-    // full live analysis exists. This never changes swingDecision or writes to
-    // stock_signal_log, so future policy adjustments do not reset official
-    // signal validation samples.
-    try {
-      const meanReversion = recordMeanReversionObservations({
-        db,
-        results,
-        marketStateFor: getMarketStateFor,
-        marketDateFor: marketLocalToday,
-      });
-      if (meanReversion.inserted > 0) console.log(`[mean-reversion] recorded ${meanReversion.inserted} live observation events`);
-    } catch (e) { console.error('[mean-reversion] observation', e.message); }
-    try {
-      const featureSnapshots = recordLiveFeatureSnapshots({
-        db,
-        results,
-        completedDateForMarket: lastCompletedTradingDate,
-      });
-      if (featureSnapshots.inserted > 0) console.log(`[feature-snapshots] frozen ${featureSnapshots.inserted} completed-daily source snapshots`);
-    } catch (e) { console.error('[feature-snapshots] capture', e.message); }
     enforceDailyLowFrequencyBuyQuota(results);
     commitLatestAnalysis(results);
     try { logSignalSnapshot(results); } catch (e) { console.error("[signal-log]", e.message); }
@@ -5713,44 +4949,6 @@ function getWatchlist() {
   try { return db.prepare("SELECT symbol, market, group_key FROM stock_watchlist ORDER BY added_at").all(); } catch { return []; }
 }
 function getLatestAnalysis() { return latestAnalysis || {}; }
-function rebindCachedProfileSelection() {
-  if (!latestAnalysis) return { updated:0, skipped:true, reason:'analysis_cache_empty' };
-  const marketBySymbol = new Map(getWatchlist().map(row => [row.symbol, row.market]));
-  const rebound = {};
-  let updated = 0;
-  for (const [symbol, analysis] of Object.entries(latestAnalysis)) {
-    const market = String(analysis?.market || marketBySymbol.get(symbol) || 'US').toUpperCase();
-    try {
-      rebound[symbol] = attachCurrentDecision(analysis, symbol, market);
-      updated += 1;
-    } catch (error) {
-      console.error(`[stock-engine] profile-switch rebind ${symbol}`, error.message);
-      rebound[symbol] = analysis;
-    }
-  }
-  commitLatestAnalysis(rebound);
-  return { updated, skipped:false };
-}
-// 分析缓存中未持仓标的当前实际生效的人格：全部一致→该 id；不一致→'mixed'；无数据→null。
-// 供 /stock/signal-profile 的 analysisEffective 字段确认缓存重绑结果。
-function latestAnalysisEffectiveProfile() {
-  if (!latestAnalysis) return null;
-  const ids = new Set();
-  for (const entry of Object.values(latestAnalysis)) {
-    const sp = entry?.signalProfiles;
-    if (!sp || sp.lockedByPosition) continue;
-    if (sp.effectiveProfileId) ids.add(sp.effectiveProfileId);
-  }
-  if (ids.size === 0) return null;
-  return ids.size === 1 ? [...ids][0] : 'mixed';
-}
-function getScenarioResearchOperationsStatus(options = {}) {
-  const expectedMarkets = options.expectedMarkets || getWatchlist().map(row => row.market);
-  return buildScenarioResearchOperationsStatus(db, { ...options, expectedMarkets });
-}
-function getScenarioResearchSymbolSummary(options = {}) {
-  return buildScenarioResearchSymbolSummary(db, options);
-}
 // 获取股票中文名（供通知文案 {name} 占位符使用），缺失时回退到 symbol
 function getStockDisplayName(symbol) {
   return latestStock?.[symbol]?.name || symbol || '';
@@ -5767,7 +4965,7 @@ function importLegacyWatchlist() {
   try {
     const cnt = db.prepare("SELECT COUNT(*) c FROM stock_watchlist").get().c;
     if (cnt > 0) return;
-    for (const f of [join(PROJECT_ROOT, "app", "stock_watchlist.json"), join(PROJECT_ROOT, "app", "semi_watchlist.json")]) {
+    for (const f of [join(__dirname, "app", "stock_watchlist.json"), join(__dirname, "app", "semi_watchlist.json")]) {
       if (!existsSync(f)) continue;
       const arr = JSON.parse(readFileSync(f, "utf-8"));
       if (!Array.isArray(arr) || !arr.length) continue;
@@ -5805,20 +5003,6 @@ export async function initStockEngine({ runBackgroundTask = null } = {}) {
   // Closed markets do not repeatedly recompute an unchanged watchlist.
   try { await analyzeAll(); } catch (e) { console.error("[stock-engine] initial analysis", e.message); }
   runtimeAnalysisSchedulingEnabled = true;
-  setTimeout(() => scheduleScenarioShadowAccrual(true), 30_000);
-  // A new engine version has no compatible historical replay rows. Rebuild the
-  // isolated research baseline in the low-priority queue instead of leaving a
-  // stale previous-version status that looks ready forever.
-  setTimeout(() => {
-    const status = getHistoricalReplayStatus();
-    if (status.totalSignals > 0 || status.status === 'running') return;
-    const task = () => rebuildHistoricalSignalReplay({ days:320, markets:['US','HK','CN'] });
-    const pending = typeof runBackgroundTask === 'function'
-      ? runBackgroundTask('stock:historical-replay', task, { priority:'low', dedupeKey:'stock:historical-replay' })
-      : task();
-    Promise.resolve(pending).then(result => console.log('[signal-replay] automatic rebuild', JSON.stringify(result)))
-      .catch(error => console.error('[signal-replay] automatic rebuild', error.message));
-  }, 45_000);
   console.log("[stock-engine] analysis cache started (market-driven; open 60s / closed paused)");
 }
 
@@ -5829,13 +5013,10 @@ export async function initStockEngine({ runBackgroundTask = null } = {}) {
 // P2-6b: K 线域函数（fetchKlineArray / backfillAllDailyK / recordMinuteQuote /
 // aggregateIntradayBars / validateKline 等）已迁移至 stock_kline.mjs，此处仅 re-export
 // 仍有外部消费者的入口；零引用的防御性转发已按 2026-09 消融审查删除。
-export { db, DB_PATH, computePositionFromEventRows, computePositionFromEvents, computeAllPositionsFromEvents, recalcTrackerPositionFromEvents, voidTradeEvent, invalidateActiveEtfPairCache, getWatchlist, getLatestAnalysis, getScenarioResearchOperationsStatus, getScenarioResearchSymbolSummary, getStockDisplayName, getStockPositions, recordStockSignalAudit, getStockSignalAudit, recordAlertAudit, updateAlertAudit, getAlertAudit, recordRuntimeMetric, getRuntimeMetrics, getSystemSetting, setSystemSetting, transitionsOnly, createDatabaseBackup, getBackupStatus, verifyDatabaseBackup, restoreDatabaseBackup, getMarketStateFor, buildSwingDecisionContext, applyCriticalDataGate, getHistoricalAnalysisForDate, backfillPersonalSymbols, rebuildHistoricalSignalReplay, SIGNAL_ENGINE_VERSION, COMPATIBLE_SIGNAL_ENGINE_VERSIONS,
+export { db, DB_PATH, computePositionFromEventRows, computePositionFromEvents, computeAllPositionsFromEvents, recalcTrackerPositionFromEvents, voidTradeEvent, invalidateActiveEtfPairCache, getWatchlist, getLatestAnalysis, getStockDisplayName, getStockPositions, recordStockSignalAudit, getStockSignalAudit, recordAlertAudit, updateAlertAudit, getAlertAudit, recordRuntimeMetric, getRuntimeMetrics, getSystemSetting, setSystemSetting, transitionsOnly, createDatabaseBackup, getBackupStatus, verifyDatabaseBackup, restoreDatabaseBackup, getMarketStateFor, buildSwingDecisionContext, applyCriticalDataGate, getHistoricalAnalysisForDate, backfillPersonalSymbols, rebuildHistoricalSignalReplay, SIGNAL_ENGINE_VERSION, COMPATIBLE_SIGNAL_ENGINE_VERSIONS,
   applyEventExecutionOverlay,
   resolveReplayStatus,
-  // D1 新增：风险配置 + API Key 管理（getApiKey 供 llm_news 等外部模块使用；
-  // getRiskConfig/setRiskConfig/getApiKeys/setApiKey/maskApiKey/SUPPORTED_API_PROVIDERS
-  // 仅本模块内部使用，2026-09 消融审查后不再导出）
-  getEarningsPolicy, getApiKey, deleteApiKey,
+  getEarningsPolicy,
   // P2-6b: 供 stock_kline.mjs 通过 ESM live binding 反向引用
   marketLocalToday, benchmarkFor,
   // P2-6c: 供 stock_backtest.mjs 通过 ESM live binding 反向引用

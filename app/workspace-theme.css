@@ -1,50 +1,45 @@
 /* Shared visual language for Market Dashboard workspaces.
    Add class="workspace-app" to opt in; page-specific layout may extend it. */
 .workspace-app {
-  /* 设计令牌（单一真相源）：所有颜色/圆角/阴影必须从这里引用
-     Dashboard 风格精炼：表面层次更明确，墨色更聚焦，分隔更克制 */
-  --ws-header-height:56px;
-  --ws-brand:#162d49;
-  --ws-canvas:#f0f3f7;
+  /* 设计令牌（单一真相源）：所有颜色/圆角/阴影/高度必须从这里引用 */
+  --ws-header-height:60px;
+  --ws-brand:#1c2543;
+  --ws-canvas:#edf1fb;
   --ws-surface:#ffffff;
-  --ws-surface-soft:#f5f7fa;
-  --ws-surface-alt:#fafbfc;
-  --ws-ink:#0f1620;
-  --ws-ink-soft:#2a3849;
-  --ws-muted:#5a6678;
-  --ws-muted-soft:#607085;
-  --ws-line:#e2e6ec;
-  --ws-line-strong:#d4dae2;
-  /* 语义主色：降饱和度版本（HSL 饱和度 52-60%，比 Dashboard 原版 84-100% 更柔和）。
-     blue #275f9f / green #2e9e74 / red #c8554a / amber #b8821f / purple #6b5cb8
-     在保持可识别性的前提下，降低视觉刺激，适合长时间盯盘。 */
-  --ws-blue:#275f9f;
+  --ws-surface-soft:#f2f4fa;
+  --ws-surface-alt:#fafbfe;
+  --ws-ink:#192139;
+  --ws-ink-soft:#38425b;
+  --ws-muted:#54617a;
+  --ws-muted-soft:#627089;
+  --ws-line:#dce1ee;
+  --ws-line-strong:#c6cddd;
+  /* 语义主色：全站唯一令牌真值源（#4843b2 品牌靛蓝 + 柔和红/绿/琥珀） */
+  --ws-blue:#4843b2;
   --ws-blue-hover:color-mix(in oklab, var(--ws-blue), black 8%);
   --ws-blue-active:color-mix(in oklab, var(--ws-blue), black 14%);
-  --ws-green:#2e9e74;
-  --ws-red:#c8554a;
-  --ws-amber:#b8821f;
+  --ws-green:#167a54;
+  --ws-red:#bf433d;
+  --ws-amber:#a86c14;
   /* 语义软底色：基于降饱和主色的浅 tint，保持低刺激。 */
-  --ws-blue-soft:#eaf0f7;
-  --ws-green-soft:#dceee3;
-  --ws-red-soft:#f4e0dc;
-  --ws-amber-soft:#f0e8d1;
+  --ws-blue-soft:#ecebfa;
+  --ws-green-soft:#e6f4ee;
+  --ws-red-soft:#fbeceb;
+  --ws-amber-soft:#faf1dc;
   /* 辅助语义色：purple 用于趋势/方向标记，orange 为 amber 别名（兼容 radar 旧引用） */
   --ws-purple:#6b5cb8;
   --ws-purple-soft:#ece8f5;
   --ws-orange:var(--ws-amber);
   --ws-orange-soft:var(--ws-amber-soft);
   /* 辅助中性色：用于分隔线、表头底色、表面层级变体 */
-  --ws-line-soft:#edf0f3;
-  --ws-surface-tint:#f4f6f8;
-  /* 圆角：严格三档——小组件 6px / 卡片 12px / 弹窗 hero 16px / 药丸 999px。
-     禁止使用 3/4/5/7/8/10px 等游离值。 */
-  --ws-radius-sm:6px;
-  --ws-radius:12px;
+  --ws-line-soft:#edf0f6;
+  --ws-surface-tint:#f4f6fb;
+  /* 圆角：严格三档——控件 8px / 卡片与主面板 16px / 药丸 999px。 */
+  --ws-radius-sm:8px;
+  --ws-radius:16px;
   --ws-radius-lg:16px;
   --ws-radius-pill:999px;
-  /* 控件高度：严格三档——chip 28px / 标准 32px / 表单 36px。
-     所有按钮/输入框/下拉框必须引用，禁止硬编码 30/34px。 */
+  /* 控件高度：严格三档——紧凑 28px / 标准 32px / 表单 36px。 */
   --ws-control-sm:28px;
   --ws-control:32px;
   --ws-control-lg:36px;
@@ -672,9 +667,6 @@
 .workspace-app .board-detail-head .head-price { font-size:25px; font-variant-numeric:tabular-nums; letter-spacing:-.03em; }
 .workspace-app .split-detail .dc-decision-why,.workspace-app .split-detail .prem-hero { background:#eef5fb; border-color:#c3d5e7; }
 
-.radar-workspace .radar-layout .radar-tabs { padding:8px 12px; margin:0; box-shadow:none; border:0; border-radius:0; background:var(--ws-brand); }
-.radar-workspace .radar-layout .radar-tab { color:#dbe7f6; border:0; border-radius:6px; background:transparent; }
-.radar-workspace .radar-layout .radar-tab.active { background:#fff; color:var(--ws-brand); }
 .radar-workspace .radar-layout .toolbar { flex:none; margin:0; border:0; border-radius:0; box-shadow:none; background:var(--ws-surface-soft); }
 .radar-workspace .radar-layout .panel-head { background:white; }
 .radar-workspace .radar-layout .dossier-list { background:var(--ws-surface-soft); padding:8px; }
@@ -731,11 +723,7 @@
 
 /* Application shell and collection views */
 body.workspace-app {
-  --ws-brand:#1c2543; --ws-canvas:#f7f8fc; --ws-blue:#484abe; --ws-blue-soft:#eeeefe;
-  --ws-ink:#192139; --ws-ink-soft:#38425b; --ws-muted:#54617a; --ws-muted-soft:#627089;
-  --ws-line:#e1e4ed; --ws-line-strong:#c6cddd; --ws-surface-alt:#fafbfe; --ws-surface-soft:#f2f4fa;
-  --ws-green:#147251; --ws-red:#b44449; --ws-green-soft:#e5f4ed; --ws-red-soft:#fcebee;
-  --ws-header-height:60px; font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;
+  font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;
 }
 .workspace-header h1 a::before {background-color:var(--ws-blue)}
 #workspace-menu nav svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
@@ -938,10 +926,7 @@ html body.workspace-app {
   --glass-edge: #ffffffed;
   --glass-face: linear-gradient(125deg, #fffffff5, #fbfcffe8 56%, #eff4ffc9);
   --glass-rim: inset 0 1px 0 white, inset 0 -1px 0 #ccd5ed80, 0 1px 2px #303d7610, 0 10px 32px -18px #454f9255;
-  --glass-radius: 22px;
-  --ws-blue: #4843b2;
-  --ws-line: #dce1ee;
-  --ws-radius-lg: var(--glass-radius);
+  --glass-radius: 16px;
   background-color: #edf1fb;
   background-image: radial-gradient(ellipse at 9% 0, #d5d3ff 0, transparent 42%),
     radial-gradient(ellipse at 92% 22%, #cceaf7 0, transparent 36%),
@@ -960,84 +945,73 @@ html body.workspace-app {
     backdrop-filter: saturate(1.2) blur(16px);
   }
 }
-.workspace-app #workspace-menu nav a {border-radius: 13px}
+.workspace-app #workspace-menu nav a {border-radius: 12px}
 .workspace-app #workspace-menu nav a[aria-current="page"],
 .workspace-app .board-segment button[aria-pressed=true],
 .workspace-app .market-filter-buttons button.active {
   background: linear-gradient(150deg, white, #e4e7ff);
-  border-radius: 13px;
+  border-radius: 6px;
   color: #38328d;
   box-shadow: inset 0 1px 0 white, 0 0 0 1px #827ccc40, 0 2px 6px #38347217;
 }
+.workspace-app #workspace-menu nav a[aria-current="page"] { border-radius: 12px; }
 .workspace-app .board-segment,.workspace-app .market-filter-buttons {
   background: #e8ebf6bc;
-  border-radius: 16px;
+  border-radius: var(--ws-radius-sm);
   border-color: #cbd2e6;
 }
 .workspace-app :is(.session-line,.global-index-bar,.page-status) {background: #f7faffb8}
 .workspace-app .session-line .market-session {background: transparent}
-.workspace-app :is(.portfolio-summary,.movement-panel,.research-panel.card,.research-summary,.control-panel,.control-summary,.settings-index),
-.workspace-app.rsi-workspace :is(.summary,.content .panel),
+.workspace-app :is(.portfolio-summary,.movement-panel,.research-panel.card,.research-summary,.control-panel,.control-summary,.settings-index,.operations-drawer,.summary-item),
+.workspace-app.land-workspace .brief-card,
+.workspace-app.rsi-workspace :is(.summary .card,.content .panel),
 .workspace-app.macro-workspace :is(.metric,#markets article),
 .workspace-app.radar-workspace .dossier-detail-panel,
 .workspace-app .split-layout .split-detail {
   background: var(--glass-face);
   border: 1px solid var(--glass-edge);
-  border-radius: var(--glass-radius);
+  border-radius: var(--ws-radius);
   box-shadow: var(--glass-rim);
 }
-.workspace-app.land-workspace .index-monitor {
-  border-radius: var(--glass-radius);
-  background: radial-gradient(ellipse at 92% 0%, #6487ad 0%, transparent 44%),
-    radial-gradient(ellipse at 0% 100%, #4b508e, transparent 64%), linear-gradient(130deg, #393764, #252c50 64%);
-  box-shadow: inset 0 1px 1px #ffffffa1, 0 12px 30px -16px #343c7d99;
-}
-.workspace-app .next-actions a {background: var(--glass-face); border: 1px solid var(--glass-edge); border-radius: 17px; box-shadow: var(--glass-rim)}
-.workspace-app #movementList a {padding-inline: 8px; border-radius: 8px}
-.workspace-app #movementList a:hover {background: #e9edff}
-.workspace-app :is(.record-sheet,.research-scroll,.table-wrap),
-.workspace-app [data-list-view=table] .card-inner {
+.workspace-app :is(.record-sheet,.research-scroll,.table-wrap) {
   border: 1px solid var(--glass-edge);
-  border-radius: 18px;
+  border-radius: var(--ws-radius);
   box-shadow: var(--glass-rim);
   background: var(--glass-face);
 }
 .workspace-app .record-sheet {padding: 5px; box-sizing: border-box}
-.workspace-app .record-head {border-radius: 12px; padding-block: 11px; background: #e6eaf6; color: #475373}
+.workspace-app .record-head {border-radius: var(--ws-radius-sm); padding-block: 11px; background: #e6eaf6; color: #475373}
 .workspace-app .record-row,.workspace-app.radar-workspace .radar-layout .record-row.symbol-card {
-  background: transparent; border: 0; border-radius: 12px; min-height: 60px;
+  background: transparent; border: 0; border-radius: var(--ws-radius-sm); min-height: 60px;
 }
 .workspace-app .instrument-ticket + .instrument-ticket,.workspace-app .radar-record + .radar-record {border-top: 1px solid #cad2e673}
-.workspace-app .radar-record.with-action {border-top: 0; border-radius: 12px}
+.workspace-app .radar-record.with-action {border-top: 0; border-radius: var(--ws-radius-sm)}
 .workspace-app .radar-record.with-action + .radar-record {border-top: 1px solid #d9dfed}
 .workspace-app .radar-record.with-action:hover,.workspace-app .record-sheet .record-row:hover {background: #e9edfc}
 .workspace-app .record-metric strong {font-weight: 670; letter-spacing: -.035em}
 .workspace-app .record-identity small,.workspace-app :is(table,.event-item) {font-variant-numeric: tabular-nums}
-.workspace-app :is(.stock-grid-table,.tracker-grid-table,.research-table,.table-wrap table,.factor-table) {
+.workspace-app :is(.stock-grid-table,.tracker-grid-table,.research-table,.table-wrap table,.factor-table,.ws-table) {
   border-spacing: 0; background: transparent;
 }
-.workspace-app :is(.stock-grid-table,.tracker-grid-table,.research-table,.table-wrap table,.factor-table) th {
-  background: #e7ebf7; color: #465274; font-size: 12px; font-weight: 650; padding-block: 11px;
+.workspace-app :is(.stock-grid-table,.tracker-grid-table,.research-table,.table-wrap table,.factor-table,.ws-table) th {
+  background: var(--ws-surface-soft); color: var(--ws-muted); font-size: 11.5px; font-weight: 700; padding: 9px 14px; border-bottom: 1px solid var(--ws-line);
 }
-.workspace-app :is(.stock-grid-table,.tracker-grid-table,.research-table,.table-wrap table,.factor-table) td {
-  border-bottom: 1px solid #dce2ee; padding-block: 10px;
+.workspace-app :is(.stock-grid-table,.tracker-grid-table,.research-table,.table-wrap table,.factor-table,.ws-table) td {
+  border-bottom: 1px solid var(--ws-line-soft); padding: 10px 14px;
 }
-.workspace-app :is(.stock-grid-table,.tracker-grid-table,.research-table,.table-wrap table) tbody tr:nth-child(even):not(.sel) {background: #eff3fc80}
-.workspace-app :is(.stock-grid-table,.tracker-grid-table,.research-table,.table-wrap table) tbody tr:hover {background: #e9edfc}
-.workspace-app .split-list .toolbar {border-radius: 16px; padding: 9px 12px; border: 1px solid var(--glass-edge); background: #f9fbffbf; box-shadow: var(--glass-rim)}
-.workspace-app :is(.split-list input[type=search],.dossier-search,.split-list select,.record-pager button,.record-action) {border-radius: 10px}
-.workspace-app.radar-workspace .radar-tabs {width: fit-content; gap: 3px; padding: 3px; background: #e1e6f3; border: 1px solid #cbd2e6; border-radius: 16px}
-.workspace-app.radar-workspace .radar-tabs .radar-tab {border: 0; border-radius: 12px; padding: 6px 12px; min-height: 34px}
-.workspace-app.radar-workspace .radar-tabs .radar-tab.active {background: var(--glass-face); box-shadow: var(--glass-rim)}
-.workspace-app.radar-workspace .toolbar .market-filter-buttons {border-radius: 16px}
+.workspace-app :is(.stock-grid-table,.tracker-grid-table,.research-table,.table-wrap table,.ws-table) tbody tr:nth-child(even):not(.sel) {background: #eff3fc66}
+.workspace-app :is(.stock-grid-table,.tracker-grid-table,.research-table,.table-wrap table,.ws-table) tbody tr:hover {background: #f5f7fc}
+.workspace-app .split-list .toolbar {border-radius: var(--ws-radius); padding: 9px 12px; border: 1px solid var(--glass-edge); background: #f9fbffbf; box-shadow: var(--glass-rim)}
+.workspace-app :is(.split-list input[type=search],.dossier-search,.split-list select,.record-pager button,.record-action) {border-radius: var(--ws-radius-sm)}
+.workspace-app.radar-workspace .toolbar .market-filter-buttons {border-radius: var(--ws-radius-sm)}
 .workspace-app .split-detail .board-detail-head,.workspace-app.radar-workspace .dossier-detail-panel > .panel-head {
-  border-radius: var(--glass-radius) var(--glass-radius) 0 0;
+  border-radius: var(--ws-radius) var(--ws-radius) 0 0;
   background: linear-gradient(120deg, #fff, #efefff 66%, #e5f3fa);
 }
-.workspace-app .split-detail :is(.decision-card,.prem-hero,.decision-summary) {border-radius: 16px}
+.workspace-app .split-detail :is(.decision-card,.prem-hero,.decision-summary) {border-radius: var(--ws-radius)}
 .workspace-app .split-detail .back-btn,.workspace-app.radar-workspace #backToCandidates {
-  align-items: center; min-height: 32px; padding: 5px 11px; border: 1px solid #cbd2e6;
-  border-radius: 11px; color: var(--ws-blue); background: var(--glass-face); font-family: inherit; font-weight: 600; cursor: pointer;
+  align-items: center; min-height: var(--ws-control); padding: 5px 11px; border: 1px solid #cbd2e6;
+  border-radius: var(--ws-radius-sm); color: var(--ws-blue); background: var(--glass-face); font-family: inherit; font-weight: 600; cursor: pointer;
 }
 .workspace-app.rsi-workspace .panel.is-empty .empty {position: static; padding: 32px 12px}
 .workspace-app .record-row:focus-visible,.workspace-app #workspace-menu a:focus-visible {outline: 2px solid #584eb7; outline-offset: -3px}
@@ -1371,3 +1345,771 @@ body.workspace-app :is(.split-layout > div,.radar-layout > .panel,.table-wrap,.e
 .lf-review p { line-height: 1.5; margin: 8px 0; }
 .lf-review table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .lf-review th, .lf-review td { text-align: left; padding: 5px; border-bottom: 1px solid var(--ws-line); }
+
+/* ============================================================================
+   Unified Calm Split-Pane Language for /stock, /tracker & /radar (C6 / AGENTS.md)
+   - Inherits global optical-glass gradient background, header banner & --ws-blue (#4843b2)
+   - Zero accent bars (no colored left/right borders or inset accent shadows)
+   - Single unified white reading panel on the right (dividers + whitespace)
+   - Restrained semantic color: action & risk only; observe/wait stays quiet
+   ============================================================================ */
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) :is(.session-line, .page-status) {
+  border-bottom: 1px solid var(--ws-line);
+  padding-inline: clamp(14px, 2vw, 32px);
+}
+
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .wrap,
+.workspace-app.radar-workspace .radar-wrap {
+  width: 100%;
+  max-width: 1840px;
+  margin: 0 auto;
+  padding: 12px clamp(12px, 1.6vw, 24px);
+  box-sizing: border-box;
+}
+
+@media (min-width: 1080px) {
+  body.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .workspace-app:is(.stock-workspace, .tracker-workspace) .wrap,
+  .workspace-app.radar-workspace .radar-wrap {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .workspace-app:is(.stock-workspace, .tracker-workspace) .split-layout,
+  .workspace-app.radar-workspace .radar-layout {
+    display: grid;
+    grid-template-columns: minmax(390px, 43%) minmax(0, 57%);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 16px;
+    flex: 1 1 0;
+    min-height: 0;
+    height: 100%;
+    align-items: stretch;
+  }
+  .workspace-app:is(.stock-workspace, .tracker-workspace) .split-layout > .split-list,
+  .workspace-app.radar-workspace .radar-layout > .panel.dossier-list-panel {
+    display: flex !important;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    padding: 0;
+    overflow: hidden !important;
+    background: var(--ws-surface);
+    border: 1px solid var(--ws-line);
+    border-radius: var(--ws-radius);
+    box-shadow: var(--ws-shadow-sm);
+  }
+  .workspace-app:is(.stock-workspace, .tracker-workspace) .split-list .list-card {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-height: 0;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+    overflow: hidden;
+  }
+  .workspace-app:is(.stock-workspace, .tracker-workspace) .split-list .card-inner,
+  .workspace-app.radar-workspace #dossierList.dossier-list {
+    display: block;
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+  .workspace-app:is(.stock-workspace, .tracker-workspace) .split-layout > .split-detail,
+  .workspace-app.radar-workspace .radar-layout > .panel.dossier-detail-panel {
+    display: flex !important;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    max-width: none;
+    margin: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    background: var(--ws-surface);
+    border: 1px solid var(--ws-line);
+    border-radius: var(--ws-radius);
+    box-shadow: var(--ws-shadow-sm);
+  }
+  .workspace-app:is(.stock-workspace, .tracker-workspace):not(.reading-instrument) .split-layout,
+  .workspace-app.radar-workspace:not(.reading-dossier) .radar-layout {
+    grid-template-columns: minmax(390px, 43%) minmax(0, 57%);
+  }
+  .workspace-app:is(.stock-workspace, .tracker-workspace) .split-detail #detail {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+    min-width: 0;
+  }
+  .workspace-app.radar-workspace .dossier-detail {
+    flex: 1 0 auto;
+    overflow: visible;
+    padding: 0 20px 24px;
+  }
+}
+
+/* Shared Left Panel Header, Toolbar & Footer */
+.workspace-app:is(.stock-workspace, .tracker-workspace) .board-list-heading,
+.workspace-app.radar-workspace .dossier-list-panel > .panel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  margin: 0;
+  background: var(--ws-surface);
+  border-bottom: 1px solid var(--ws-line);
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .board-list-heading h2,
+.workspace-app.radar-workspace .dossier-list-panel #panelTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  color: var(--ws-ink);
+  line-height: 1.3;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .heading-actions,
+.workspace-app.radar-workspace .panel-head-left,
+.workspace-app.radar-workspace .panel-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .split-list .toolbar,
+.workspace-app.radar-workspace .radar-layout .toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--ws-line);
+  border-radius: 0;
+  background: var(--ws-surface-alt);
+  box-shadow: none;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .split-list .list-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  flex: 1 1 180px;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .split-list .list-tools input[type="search"],
+.workspace-app.radar-workspace .dossier-search {
+  flex: 1 1 92px;
+  min-width: 88px;
+  width: auto;
+  height: var(--ws-control);
+  min-height: var(--ws-control);
+  padding: 4px 10px;
+  border: 1px solid var(--ws-line-strong);
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-surface);
+  color: var(--ws-ink);
+  font-size: 12px;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .split-list .list-tools select {
+  height: var(--ws-control);
+  min-height: var(--ws-control);
+  padding: 4px 24px 4px 8px;
+  border: 1px solid var(--ws-line-strong);
+  border-radius: var(--ws-radius-sm);
+  background-color: var(--ws-surface);
+  font-size: 12px;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .list-count,
+.workspace-app.radar-workspace #dossierCount {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--ws-radius-pill);
+  background: var(--ws-surface-soft);
+  color: var(--ws-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Unified Segmented Controls & Buttons */
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) :is(.board-segment, .market-filter-buttons, .mf-seg, .stock-study-profile, .radar-tabs-primary) {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--ws-control);
+  min-height: var(--ws-control);
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-surface-soft);
+  box-shadow: none;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) :is(.board-segment, .market-filter-buttons, .mf-seg, .stock-study-profile, .radar-tabs-primary) button {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 8px;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ws-muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) :is(.board-segment, .market-filter-buttons, .mf-seg, .stock-study-profile, .radar-tabs-primary) button:hover {
+  color: var(--ws-ink);
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) :is(.board-segment, .market-filter-buttons, .mf-seg, .stock-study-profile, .radar-tabs-primary) button:is([aria-pressed="true"], .active) {
+  background: var(--ws-surface);
+  color: var(--ws-blue);
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgba(20, 30, 50, .08);
+}
+
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .btn,
+.workspace-app.radar-workspace .detail-action-btn.primary {
+  height: var(--ws-control);
+  min-height: var(--ws-control);
+  padding: 0 12px;
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-blue);
+  color: #fff;
+  border: 1px solid var(--ws-blue);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .btn.ghost,
+.workspace-app.radar-workspace .detail-action-btn.ghost-btn {
+  background: var(--ws-surface);
+  color: var(--ws-ink-soft);
+  border: 1px solid var(--ws-line-strong);
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .btn.ghost:hover,
+.workspace-app.radar-workspace .detail-action-btn.ghost-btn:hover {
+  background: var(--ws-surface-soft);
+  color: var(--ws-ink);
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .btn[aria-pressed="true"] {
+  background: var(--ws-blue-soft);
+  border-color: #c8c6ee;
+  color: var(--ws-blue);
+}
+
+.workspace-app.radar-workspace .radar-layout .radar-tab.radar-tab-sub {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ws-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.workspace-app.radar-workspace .radar-layout .radar-tab.radar-tab-sub:hover {
+  color: var(--ws-ink);
+  background: var(--ws-surface-soft);
+}
+.workspace-app.radar-workspace .radar-layout .radar-tab.radar-tab-sub.active {
+  color: var(--ws-blue);
+  background: var(--ws-blue-soft);
+  font-weight: 700;
+}
+
+/* Shared Category Filter Bar */
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .collection-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--ws-line);
+  background: var(--ws-surface);
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .collection-filters button {
+  min-height: 26px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ws-line);
+  background: var(--ws-surface);
+  color: var(--ws-muted);
+  font-size: 12px;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .collection-filters button[aria-pressed="true"] {
+  background: var(--ws-blue-soft);
+  border-color: #c8c6ee;
+  color: var(--ws-blue);
+  font-weight: 700;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .collection-filters button:disabled {
+  opacity: .48;
+  border-style: dashed;
+}
+
+/* Shared 3-Column List Sheet (with optional manage mode drag + remove) */
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .record-sheet {
+  --columns: minmax(112px, .95fr) minmax(0, 1.55fr) minmax(88px, .62fr);
+  display: block;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .record-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 7px 16px;
+  background: var(--ws-surface-soft);
+  border-bottom: 1px solid var(--ws-line);
+  border-radius: 0;
+  color: var(--ws-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .record-sheet.is-manage .record-head {
+  padding-inline: 44px 44px;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket {
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--ws-line-soft);
+  border-radius: 0;
+  background: var(--ws-surface);
+  box-shadow: none;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket:hover,
+.workspace-app.radar-workspace .radar-record:hover {
+  background: #f5f7fc;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket[aria-current="true"],
+.workspace-app.radar-workspace .radar-record:has(> .symbol-card[aria-current="true"]) {
+  background: #e5e9fa;
+  box-shadow: none;
+  border-left: 0;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket .drag-handle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 32px;
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ws-muted-soft);
+  font-size: 15px;
+  cursor: grab;
+  touch-action: none;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket .drag-handle:hover {
+  color: var(--ws-ink);
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket > .record-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  min-height: 56px;
+  padding: 9px 16px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  cursor: pointer;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket > .record-trigger:hover,
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket[aria-current="true"] > .record-trigger {
+  background: transparent;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket.is-manage > .record-trigger {
+  padding-inline: 8px;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket .ticket-del {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  margin-right: 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ws-muted-soft);
+  font-size: 16px;
+  line-height: 1;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket .ticket-del:hover {
+  background: #fdecec;
+  color: var(--ws-red);
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket.dragging {
+  opacity: .42;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket.drag-over-before {
+  box-shadow: inset 0 2px 0 var(--ws-blue);
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .instrument-ticket.drag-over-after {
+  box-shadow: inset 0 -2px 0 var(--ws-blue);
+}
+.workspace-app.radar-workspace .radar-layout .record-row.symbol-card {
+  min-height: 56px;
+  padding: 9px 16px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--ws-line-soft);
+  border-radius: 0;
+  background: var(--ws-surface);
+  box-shadow: none;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .record-row strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ws-ink);
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .record-row small {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--ws-muted);
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .record-metric strong {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .row-tag.held {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--ws-blue-soft);
+  color: var(--ws-blue);
+  font-size: 10.5px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.workspace-app.stock-workspace .row-holding-pl.disc { color: var(--ws-green); font-weight: 600; }
+.workspace-app.stock-workspace .row-holding-pl.prem { color: var(--ws-red); font-weight: 600; }
+.workspace-app:is(.stock-workspace, .tracker-workspace) .row-state {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .row-state.tone-risk { background: var(--ws-red-soft); color: var(--ws-red); }
+.workspace-app:is(.stock-workspace, .tracker-workspace) .row-state.tone-entry { background: var(--ws-green-soft); color: var(--ws-green); }
+.workspace-app:is(.stock-workspace, .tracker-workspace) .row-state.tone-hold { background: var(--ws-blue-soft); color: var(--ws-blue); }
+.workspace-app:is(.stock-workspace, .tracker-workspace) .row-state.tone-observe { background: var(--ws-surface-soft); color: var(--ws-muted); font-weight: 600; }
+.workspace-app.tracker-workspace .row-state.tone-discount { background: var(--ws-green-soft); color: var(--ws-green); }
+.workspace-app.tracker-workspace .row-state.tone-premium { background: var(--ws-red-soft); color: var(--ws-red); }
+.workspace-app.tracker-workspace .row-state.tone-flat { background: var(--ws-surface-soft); color: var(--ws-muted); }
+
+/* Shared List Footer (30-day review pinned cleanly at bottom) */
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .list-footer {
+  flex: none;
+  padding: 8px 16px;
+  border-top: 1px solid var(--ws-line);
+  background: var(--ws-surface-alt);
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .list-footer .lf-review {
+  margin: 0;
+  padding: 0;
+  font-size: 12.5px;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .list-footer .lf-review[open] {
+  max-height: 40vh;
+  overflow: auto;
+}
+
+/* Unified Single Reading Panel on Right (Zero Nested Card Boxes) */
+.workspace-app:is(.stock-workspace, .tracker-workspace, .radar-workspace) .split-detail .board-detail-head,
+.workspace-app.radar-workspace .dossier-detail-panel > .panel-head {
+  flex: none;
+  padding: 10px 20px;
+  background: var(--ws-surface);
+  border-bottom: 1px solid var(--ws-line);
+  border-radius: 0;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .reading-utility {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .detail-head-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .btn.btn-inline-remove {
+  height: var(--ws-control-sm);
+  min-height: var(--ws-control-sm);
+  padding: 0 10px;
+  font-size: 11.5px;
+  color: var(--ws-muted);
+}
+.workspace-app:is(.stock-workspace, .tracker-workspace) .btn.btn-inline-remove:hover {
+  color: var(--ws-red);
+  border-color: #f0b8ba;
+  background: #fdeeee;
+}
+.workspace-app.stock-workspace .split-detail .detail-tabs {
+  flex: none;
+  display: flex;
+  gap: 14px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--ws-line);
+  background: var(--ws-surface);
+}
+.workspace-app.stock-workspace .split-detail .detail-tab {
+  padding: 9px 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ws-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.workspace-app.stock-workspace .split-detail .detail-tab.active {
+  color: var(--ws-blue);
+  background: transparent;
+  border-bottom-color: var(--ws-blue);
+  font-weight: 700;
+}
+
+.workspace-app.stock-workspace .split-detail .detail-tab-panel.active,
+.workspace-app.tracker-workspace .split-detail .detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0 20px 24px;
+}
+.workspace-app.radar-workspace #dossierDetail:not(.dossier-detail-empty) {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0 20px 24px;
+}
+.workspace-app.stock-workspace .split-detail .detail-tab-panel > :is(.decision-card, .risk-card, .signals-panel, .position-summary-cards, .stock-study-panel, .fold),
+.workspace-app.tracker-workspace .split-detail .detail-body > :is(.prem-hero-grid, .decision-summary, .tracker-market-card, .tracker-calibration-card, .fold),
+.workspace-app.radar-workspace #dossierDetail > :is(#companyOverviewTopSlot, .asset-audit-bar, .quant-assess-section, .symbol-summary, #radarTradePlanSlot, .four-questions, .evidence-area, .detail-actions, .research-disclaimer) {
+  margin: 0;
+  padding: 16px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.workspace-app.stock-workspace .split-detail .detail-tab-panel > * + *,
+.workspace-app.tracker-workspace .split-detail .detail-body > * + *,
+.workspace-app.radar-workspace #dossierDetail > * + * {
+  border-top: 1px solid var(--ws-line);
+}
+.workspace-app.stock-workspace .split-detail .detail-tab-panel > :first-child,
+.workspace-app.tracker-workspace .split-detail .detail-body > :first-child,
+.workspace-app.radar-workspace #dossierDetail > :first-child {
+  border-top: 0;
+}
+.workspace-app.stock-workspace .split-detail .risk-card {
+  padding-top: 16px;
+}
+.workspace-app.radar-workspace #dossierDetail > #radarTradePlanSlot:empty,
+.workspace-app.radar-workspace #dossierDetail > #radarTradePlanSlot:has(> :only-child:empty) {
+  display: none;
+}
+.workspace-app.radar-workspace .radar-trade-plan,
+.workspace-app.radar-workspace .company-overview,
+.workspace-app.radar-workspace .symbol-summary,
+.workspace-app.radar-workspace .mf-assess-box,
+.workspace-app.radar-workspace .four-questions,
+.workspace-app.radar-workspace .score-breakdown {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+}
+.workspace-app.radar-workspace .evidence-area {
+  padding: 0 !important;
+  gap: 0;
+}
+.workspace-app.radar-workspace .evidence-area .evidence-section {
+  border: 0;
+  border-top: 1px solid var(--ws-line);
+  border-radius: 0;
+  margin: 0;
+  background: transparent;
+}
+.workspace-app.radar-workspace .evidence-area .evidence-section:first-child {
+  border-top: 0;
+}
+.workspace-app.radar-workspace .evidence-title {
+  padding: 12px 0;
+}
+.workspace-app.radar-workspace .evidence-body {
+  padding: 0 0 14px;
+  border-top: 0;
+}
+
+/* Shared M0/M1/M2 Consensus vs Divergence Bar (used in BOTH /stock & /radar) */
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 12.5px;
+  color: var(--ws-muted);
+  margin-bottom: 10px;
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-meta-strip b {
+  color: var(--ws-ink);
+  font-variant-numeric: tabular-nums;
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-consensus-details {
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-surface-alt);
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-consensus-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-consensus-bar::-webkit-details-marker { display: none; }
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-consensus-bar::after {
+  content: "展开对照";
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--ws-blue);
+  font-weight: 600;
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-consensus-details[open] .quant-consensus-bar::after {
+  content: "收起";
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-consensus-label {
+  font-weight: 600;
+  color: var(--ws-ink-soft);
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-consensus-reason {
+  color: var(--ws-muted);
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-consensus-extra {
+  font-size: 11.5px;
+  color: var(--ws-muted-soft);
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-var-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-consensus-details .quant-var-grid {
+  padding: 0 12px 12px;
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-var-card {
+  padding: 8px 10px;
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius-sm);
+  background: var(--ws-surface);
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-var-k {
+  font-size: 11px;
+  color: var(--ws-muted);
+  margin-bottom: 3px;
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-var-v {
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-var-r {
+  font-size: 11.5px;
+  color: var(--ws-muted);
+  line-height: 1.4;
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-action-pill {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-action-pill.bull { background: var(--ws-green-soft); color: var(--ws-green); }
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-action-pill.bear { background: var(--ws-red-soft); color: var(--ws-red); }
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-action-pill.watch { background: var(--ws-blue-soft); color: var(--ws-blue); }
+.workspace-app:is(.stock-workspace, .radar-workspace) .quant-action-pill.neutral { background: var(--ws-surface-soft); color: var(--ws-muted); }
+
+@media (max-width: 720px) {
+  .workspace-app:is(.stock-workspace, .radar-workspace) .quant-var-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Unified Non-Split Page Heading (/, /rsi6, /macro, /control) */
+.workspace-app .ws-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.workspace-app .ws-page-head h2 {
+  margin: 0;
+  font-size: clamp(24px, 2.4vw, 28px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.18;
+  color: var(--ws-brand);
+}

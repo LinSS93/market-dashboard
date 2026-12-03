@@ -11,7 +11,8 @@
 //
 // 工具集覆盖：
 //   - 股票监控（stock_*）：watchlist / analysis / positions / signal-audit / alerts
-//   - 机会雷达 v2（radar_v2_*）：candidates / candidate-detail / runs / stats / dossiers / opportunities / queue
+//   - 机会雷达 v2（radar_v2_*）：candidates / candidate-detail / runs / stats / dossiers / dossier-detail / opportunities / queue
+//   - RSI6 扫描器（rsi6_*）：state / events / symbol-detail (C9)
 
 const PROTOCOL_VERSION = '2025-06-18';
 const SERVER_INFO = { name: 'market-dashboard-mcp', version: '0.1.0' };
@@ -183,6 +184,122 @@ function defineTools(deps) {
         additionalProperties: false,
       },
       handler: async ({ market, limit, search }) => deps.listRadarResearchQueue({ market, limit: limit || 30, search }),
+    },
+    // C9: 接入 RSI6 超卖扫描器只读数据工具（state / events / symbol-detail）
+    {
+      name: 'rsi6_state',
+      description: '读取 RSI6 扫描器总览（阈值、市场状态、覆盖率、当前及休市保留的美/港股超卖标的列表）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          market: { type: 'string', description: '可选过滤市场：US / HK / ALL（默认返回 US 与 HK）' },
+          max_rsi6: { type: 'number', description: '可选 RSI6 上限过滤（如 15），不传则返回低于当前扫描阈值的全部超卖标的' },
+          limit: { type: 'integer', description: '返回标的数量上限（1-500，默认 100）' },
+        },
+        additionalProperties: false,
+      },
+      handler: async ({ market, max_rsi6, limit }) => deps.getRsi6State({ market, maxRsi6: max_rsi6, limit }),
+    },
+    {
+      name: 'rsi6_events',
+      description: '读取 RSI6 超卖新触发（crossed_below）与恢复（recovered_above）事件流。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          market: { type: 'string', description: '可选市场过滤：US / HK' },
+          symbol: { type: 'string', description: '可选股票代码过滤（如 AAPL 或 00700）' },
+          event: { type: 'string', description: '可选事件类型：crossed_below / recovered_above' },
+          limit: { type: 'integer', description: '返回条数上限（1-200，默认 50）' },
+        },
+        additionalProperties: false,
+      },
+      handler: async ({ market, symbol, event, limit }) => deps.getRsi6Events({ market, symbol, event, limit }),
+    },
+    {
+      name: 'rsi6_symbol_detail',
+      description: '读取单只美股或港股在 RSI6 扫描器中的当前 RSI6 数值、市值/准入状态、最近事件与近 10 日收盘量价。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          symbol: { type: 'string', description: '股票代码（必填，如 NVDA、AAPL 或 00700）' },
+          market: { type: 'string', description: '可选市场：US / HK（不传时 1-5 位数字自动判 HK，其余判 US）' },
+        },
+        required: ['symbol'],
+        additionalProperties: false,
+      },
+      handler: async ({ symbol, market }) => deps.getRsi6SymbolDetail({ symbol, market }),
+    },
+    {
+      name: 'quant_mf_summary',
+      description: '读取港美股低频多因子量化策略总览（市场环境、M0/M1/M2 门控状态、调仓倒计时、有效截面股数与数据新鲜度）。',
+      inputSchema: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      handler: async () => {
+        if (typeof deps.getQuantMfSummary !== 'function') return { ok: false, error: 'quant_mf_not_configured' };
+        return deps.getQuantMfSummary();
+      },
+    },
+    {
+      name: 'quant_mf_signals',
+      description: '读取多因子策略在指定市场及变体（M0主策略/M1/M2）下的次日可执行 BUY/SELL/HOLD 信号与自选股评估。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          market: { type: 'string', description: '可选市场过滤：US / HK（不传返回全部）' },
+          variant: { type: 'string', description: '可选变体：M0 / M1 / M2（默认 M0）' },
+        },
+        additionalProperties: false,
+      },
+      handler: async ({ market, variant }) => {
+        if (typeof deps.getQuantMfSummary !== 'function') return { ok: false, error: 'quant_mf_not_configured' };
+        const s = deps.getQuantMfSummary();
+        const v = String(variant || 'M0').toUpperCase();
+        const mList = market ? [String(market).toUpperCase()] : ['US', 'HK'];
+        const out = {};
+        for (const m of mList) {
+          const r = s.markets?.[m];
+          if (!r) { out[m] = null; continue; }
+          out[m] = {
+            asofDate: r.asofDate,
+            scheduledRebalance: r.scheduledRebalance,
+            barsUntilRebalance: r.barsUntilRebalance,
+            variant: v,
+            signals: r.variants?.[v] || null,
+            watchlistEval: r.watchlistEval || [],
+          };
+        }
+        return { ok: true, primaryVariant: 'M0', markets: out };
+      },
+    },
+    {
+      name: 'quant_mf_leaderboard',
+      description: '读取美股 Top-10 或港股 Top-8（含南向 CCASS 近 20 日变动）多因子打分排行榜，及单股排名查询。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          market: { type: 'string', description: '市场：US / HK（不传返回两市场）' },
+          symbol: { type: 'string', description: '可选股票代码，过滤排行榜或自选评估中的单股结果' },
+        },
+        additionalProperties: false,
+      },
+      handler: async ({ market, symbol }) => {
+        if (typeof deps.getQuantMfSummary !== 'function') return { ok: false, error: 'quant_mf_not_configured' };
+        const s = deps.getQuantMfSummary();
+        const mList = market ? [String(market).toUpperCase()] : ['US', 'HK'];
+        const symU = symbol ? String(symbol).trim().toUpperCase() : null;
+        const out = {};
+        for (const m of mList) {
+          const r = s.markets?.[m];
+          if (!r) { out[m] = null; continue; }
+          const lb = symU ? r.leaderboard.filter(x => x.symbol === symU) : r.leaderboard;
+          const wl = symU ? r.watchlistEval.filter(x => x.symbol === symU) : r.watchlistEval;
+          out[m] = { asofDate: r.asofDate, nScored: r.nScored, leaderboard: lb, watchlistMatch: wl };
+        }
+        return { ok: true, markets: out };
+      },
     },
   ];
 }

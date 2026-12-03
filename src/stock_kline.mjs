@@ -20,12 +20,17 @@
 // 解算为有效实例），不会在模块加载阶段访问 db，安全。
 
 import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
-import { PROJECT_ROOT } from './project_paths.mjs';
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { httpGet } from "./quote.mjs";
 import { getMarketProfile, marketKlineParams, marketQuoteCode } from "./market_adapter.mjs";
 import { db, marketLocalToday, benchmarkFor } from "./stock_engine.mjs";
 
+const execFileAsync = promisify(execFile);
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // lazyStmt(sql): 返回一个 Proxy，把方法调用转发到底层 prepared statement（首次访问时 prepare）。
 // 调用方仍可写 `insertKline.run(...)`、`getKline.all(...)`，与原顶级 const 模式完全兼容。
@@ -299,7 +304,15 @@ async function fetchKlineYahoo(symbol, market) {
     : market === "KR" ? symbol + ".KS"
     : symbol;
   const url = "https://query1.finance.yahoo.com/v8/finance/chart/" + ysym + "?range=5y&interval=1d";
-  const text = await httpGet(url);
+  let text = null;
+  try {
+    text = await httpGet(url);
+  } catch {
+    const { stdout } = await execFileAsync('curl.exe', [
+      '-sL', '-m', '20', '-A', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36', url,
+    ], { maxBuffer: 16 * 1024 * 1024 });
+    text = stdout;
+  }
   const j = JSON.parse(text);
   const r = j && j.chart && j.chart.result && j.chart.result[0];
   if (!r || !r.timestamp || !r.indicators || !r.indicators.quote || !r.indicators.quote[0]) return null;
@@ -318,7 +331,7 @@ async function fetchKlineYahoo(symbol, market) {
 // tracked even when both Tencent and Yahoo are unavailable/rate-limited. Stores raw Yahoo
 // arrays; timestamps are converted to UTC dates at load time.
 function loadSeedKline(symbol) {
-  const p = join(PROJECT_ROOT, "data", "kline_seed", symbol + ".json");
+  const p = join(__dirname, "data", "kline_seed", symbol + ".json");
   if (!existsSync(p)) return null;
   try {
     const s = JSON.parse(readFileSync(p, "utf8"));

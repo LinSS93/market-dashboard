@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
+import { applyFxRatesSnapshot, convertAccountSizeFromCny } from '../src/fx_rate.mjs';
 import { createForwardReview } from '../src/low_frequency_review.mjs';
 import {
   computeLeaderMetrics,
@@ -142,5 +143,24 @@ assert.ok(radarPlan.buyLow > 0 && radarPlan.buyHigh >= radarPlan.buyLow);
 assert.ok(radarPlan.stopLoss > 0 && radarPlan.stopLoss < radarPlan.buyLow);
 assert.ok(radarPlan.recommendedShares > 0);
 assert.equal(buildRadarTradePlan(db, { market: 'US', symbol: 'SQQQ', name: 'ProShares UltraPro Short QQQ', now: t }).available, false);
+
+// P0 regression assertions
+applyFxRatesSnapshot({ usdCny: 7.2, usdHkd: 7.8 });
+assert.equal(convertAccountSizeFromCny(72000, 'US'), 10000);
+assert.equal(isCommonEquityCandidate({ market: 'US', symbol: 'IAU' }), false);
+assert.equal(isCommonEquityCandidate({ market: 'US', symbol: 'FAKE', assetCategory: 'etf' }), false);
+let flatCursor = Date.parse('2026-11-20');
+for (let k = 0; k < 135; k++) {
+  while (!isTradingDate('US', new Date(flatCursor).toISOString().slice(0, 10))) flatCursor -= 86400000;
+  const d = new Date(flatCursor).toISOString().slice(0, 10);
+  insRadar.run('US', 'FLAT', d, 100, 101, 99, 100, 1000000, 0);
+  flatCursor -= 86400000;
+}
+const flatPlan = buildRadarTradePlan(db, { market: 'US', symbol: 'FLAT', name: 'Flat Equity Inc', liveQuote: quote(100, t), now: t });
+assert.equal(flatPlan.available, true);
+assert.equal(flatPlan.executableNow, false);
+assert.equal(flatPlan.status, 'wait_setup');
+review.observe({ Z: result(sell, 24, t + 9 * min) }, t + 9 * min, () => 1000);
+assert.equal(db.prepare("SELECT count(*) n FROM lf_order WHERE symbol='Z'").get().n, 0);
 
 console.log('PASS: C1–C8 universe filter, daily pacing, leader/regime shield, frozen buy zone, 30d review, and Radar direct trade plan.');

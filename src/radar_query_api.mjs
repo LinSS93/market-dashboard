@@ -556,12 +556,31 @@ export function getV2Kline(market, symbol, days = 120) {
   try {
     const safeDays = Math.min(Math.max(5, Number(days) || 120), 250);
     const db = getRadarDb();
-    const rows = db.prepare(`
+    let rows = db.prepare(`
       SELECT date, open, high, low, close, volume, adjust_type, data_suspect, suspect_note, source, updated_at
       FROM radar_v2_bars
       WHERE market = ? AND symbol = ?
       ORDER BY date DESC LIMIT ?
     `).all(market, symbol, safeDays);
+    const selectFallbackBars = (table, withMarket) => {
+      try {
+        const cols = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+        if (!cols.has('date') || !cols.has('close')) return [];
+        const selOpen = cols.has('open') ? 'open' : 'close AS open';
+        const selHigh = cols.has('high') ? 'high' : 'close AS high';
+        const selLow = cols.has('low') ? 'low' : 'close AS low';
+        const selVol = cols.has('volume') ? 'volume' : '0 AS volume';
+        const where = withMarket && cols.has('market') ? 'WHERE market = ? AND symbol = ?' : 'WHERE symbol = ?';
+        const args = withMarket && cols.has('market') ? [market, symbol, safeDays] : [symbol, safeDays];
+        return db.prepare(`SELECT date, ${selOpen}, ${selHigh}, ${selLow}, close, ${selVol} FROM ${table} ${where} ORDER BY date DESC LIMIT ?`)
+          .all(...args)
+          .map((r) => ({ ...r, adjust_type: 'qfq', data_suspect: 0, suspect_note: null, source: table, updated_at: null }));
+      } catch {
+        return [];
+      }
+    };
+    if (rows.length === 0) rows = selectFallbackBars('stock_kline', true);
+    if (rows.length === 0) rows = selectFallbackBars('radar_daily_bars', true);
     if (rows.length === 0) {
       return { ok: true, data: { market, symbol, bars: [], as_of: null, adjust_type: null, data_suspect: false }, error: null };
     }
@@ -608,7 +627,7 @@ export function getV2Kline(market, symbol, days = 120) {
  *     dossier，每个 dossier 只带最新 SUMMARY_OBS_PER_DOSSIER 条 observation；
  *     不带 evaluations/source_refs（首屏不渲染，"查看完整档案"下钻已走
  *     getDossierDetail 懒加载）。组内附 dossier_count 供 UI 提示截断。
- *     背景：部署环境 实测 01496（5 个 dossier）返回 339KB——44 条 observation、
+ *     背景：实测 01496（5 个 dossier）返回 339KB——44 条 observation、
  *     123 条 evaluation 与完整 evidence 大量浪费在首屏。
  *
  * @param {string} market - US/HK/CN
@@ -976,7 +995,7 @@ export function bootstrapAssetAudit() {
  *
  * 幂等：重复执行 promoted=0/demoted=0。由调度器周期调用（radar_v2_scheduler check）。
  *
- * 分批让出（部署实测修正）：首轮 部署环境 存量上万 upsert 一次事务同步执行，
+ * 分批让出（部署实测修正）：首轮存量上万 upsert 一次事务同步执行，
  * 会与启动期日扫/物化重建叠加阻塞事件循环约 1 分钟，/health 超时。改为每批
  * 500 个独立事务，批间 setImmediate 让出——任何时点单批阻塞 <100ms。
  *

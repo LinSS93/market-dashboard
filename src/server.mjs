@@ -10,7 +10,7 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { MARKET_DB_PATH } from './project_paths.mjs';
+import { fileURLToPath } from 'node:url';
 import { RadarQueryProcess } from './radar_query_process.mjs';
 import { getRadarDb as initializeRadarDb } from './radar_schema.mjs';
 import { exec, execSync } from 'child_process';
@@ -25,18 +25,16 @@ function execAsync(cmd, opts = {}) {
     exec(cmd, opts, (err, stdout) => { if (err) reject(err); else resolve(stdout); });
   });
 }
-import { stockHandler, initStockEngine, getWatchlist, getLatestAnalysis, getStockPositions, getStockSignalAudit, getAlertAudit, recordRuntimeMetric, getRuntimeMetrics, getSystemSetting, setSystemSetting, transitionsOnly, createDatabaseBackup, getBackupStatus, verifyDatabaseBackup, restoreDatabaseBackup, getMarketStateFor, getHistoricalAnalysisForDate, getEarningsPolicy, refreshSignalDriftReport, executeRadarDirectBuy, SIGNAL_ENGINE_VERSION } from './stock_engine.mjs';
+import { stockHandler, initStockEngine, getWatchlist, getLatestAnalysis, getStockPositions, getStockSignalAudit, getAlertAudit, recordRuntimeMetric, getRuntimeMetrics, getSystemSetting, setSystemSetting, transitionsOnly, createDatabaseBackup, getBackupStatus, verifyDatabaseBackup, restoreDatabaseBackup, getMarketStateFor, getHistoricalAnalysisForDate, getEarningsPolicy, executeRadarDirectBuy, SIGNAL_ENGINE_VERSION } from './stock_engine.mjs';
 import { buildRadarTradePlan } from './radar_trade_plan.mjs';
-import { getTrackerPositions, recordTrackerSignalAudit, getTrackerSignalAudit, recordTrackerFxDaily, getTrackerDailyContext, recordTrackerPremiumDaily, getTrackerPremiumBands, recordTrackerIntradayHistory, getTrackerIntradayHistory, pruneTrackerIntradayHistory, importLegacyTrackerHistory, importTrackerFxRows, getTrackerFxCoverage, getTrackerNavAudit, getPremiumDistribution, importTrackerPairs, migrateLegacyTrackerPairs, getTrackerPairs, addTrackerPair, updateTrackerPairCost, autoVerifyTrackerProducts, getProductEntryStatus, deleteTrackerPair, reorderTrackerPairs, getTrackerNavAnchor, getTrackerCloseOnDate, getTrackerFxCloseOnDate } from './tracker_engine.mjs';
-import { getPersonalTrades, getPersonalReview, getPersonalCalibration, getPersonalOverview, rebuildPersonalData, minimumEconomicShares, setKrwPerUsd } from './personal_calibration.mjs';
+import { getTrackerPositions, recordTrackerSignalAudit, getTrackerSignalAudit, recordTrackerFxDaily, recordTrackerUnderlyingClose, getTrackerDailyContext, recordTrackerPremiumDaily, getTrackerPremiumBands, recordTrackerIntradayHistory, getTrackerIntradayHistory, pruneTrackerIntradayHistory, importLegacyTrackerHistory, importTrackerFxRows, getTrackerFxCoverage, getTrackerNavAudit, getTrackerCalibrationStatus, getPremiumDistribution, importTrackerPairs, migrateLegacyTrackerPairs, getTrackerPairs, addTrackerPair, updateTrackerPairCost, autoVerifyTrackerProducts, getProductEntryStatus, deleteTrackerPair, reorderTrackerPairs, getTrackerNavAnchor, getTrackerCloseOnDate, getTrackerFxCloseOnDate } from './tracker_engine.mjs';
+import { getPersonalCalibration, minimumEconomicShares, setKrwPerUsd } from './personal_calibration.mjs';
 import { fetchQuote, fetchFxPair, probeQuote } from './quote.mjs'; // 共享行情层：与 /stock 看板共用进程内缓存，避免同标的重复抓取
-import { advanceAlertState } from './alert_logic.mjs';
-import { evaluateTrackerSignal } from './tracker_signal.mjs';
-import { getAllMarketStatus } from './market_calendar.mjs';
+import { getFxRates } from './fx_rate.mjs';
+import { evaluateTrackerSignal, providerIsoDate } from './tracker_signal.mjs';
+import { getAllMarketStatus, lastCompletedTradingDate } from './market_calendar.mjs';
 import { getNewsArticles, getNewsStatus, refreshNewsSources, scheduleNewsIngestion } from './news_ingest.mjs';
-import { interpretNews, getNewsInterpretations, refreshNewsInterpretations, getLLMNewsStatus, pruneLLMNewsCache, getGroupNewsRisk, extractAnnouncements, getAnnouncementExtractions, getLLMTokenUsage } from './llm_news.mjs';
 import { getAllGroups } from './grouping.mjs';
-import { getCompanyProfile, generateCompanyProfile, pruneCompanyProfileCache } from './llm_company_profile.mjs';
 import { runWeeklyReportIfDue } from './radar_weekly_report.mjs';
 import { produceScreenerDossiersForRun, backfillScreenerForRecentRuns, isScreenerEnabledForMarket } from './radar_screener_producer.mjs';
 import { refreshAllBenchmarkBars } from './radar_benchmark_bars.mjs';
@@ -47,8 +45,7 @@ import {
   getScanRuntimeStatus as getRadarScanRuntimeStatus,
   reconcileNonTradingDayScanJobs,
 } from './radar_scanner.mjs';
-import { getTopCandidates as getRadarTopCandidates, getCandidateDetail as getRadarCandidateDetail, getRunHistory as getRadarRunHistory, listDossiers as listRadarDossiers, getDossierDetail as getRadarDossierDetail, listOpportunities as listRadarOpportunities, listDossierEvaluations as listRadarEvaluations, getDossiersBySymbol as getRadarDossiersBySymbol, listSparklines as listRadarSparklines, getV2Kline as getRadarKline, dismissSymbol as dismissRadarSymbol, restoreSymbol as restoreRadarSymbol, listDismissedSymbols as listRadarDismissedSymbols, setAssetAudit as setRadarAssetAudit } from './radar_query_api.mjs';
-import { tryGenerateShadow as tryRadarGenerateShadow, rollbackToDefault as rollbackRadarToDefault, getFeedbackStatus as getRadarFeedbackStatus } from './radar_feedback.mjs';
+import { getTopCandidates as getRadarTopCandidates, getCandidateDetail as getRadarCandidateDetail, getRunHistory as getRadarRunHistory, listDossiers as listRadarDossiers, getDossierDetail as getRadarDossierDetail, listOpportunities as listRadarOpportunities, getDossiersBySymbol as getRadarDossiersBySymbol, getV2Kline as getRadarKline, dismissSymbol as dismissRadarSymbol, restoreSymbol as restoreRadarSymbol, listDismissedSymbols as listRadarDismissedSymbols, setAssetAudit as setRadarAssetAudit } from './radar_query_api.mjs';
 import { produceEventDossiers, linkObservationsForMarket, linkObservationsForRun, reconcilePendingRuns } from './radar_dossier_producer.mjs';
 import { produceEventFacts } from './radar_event_facts_producer.mjs';
 import { getRadarDb } from './radar_schema.mjs';
@@ -58,15 +55,12 @@ import { produceFundamentalDossiers, isFundamentalEnabledForMarket } from './rad
 import { getV2FinancialHistory } from './radar_financial_store.mjs';
 import { backfillPendingDossierOutcomes, updateMaturedDossierOutcomes, backfillMissingDossierOutcomes, processDueDossierReviews } from './radar_dossier_outcomes.mjs';
 import { processDossierEvaluations } from './radar_dossier_evaluator.mjs';
-import { produceThesesForDossiers, isThesisEnabled, getThesisStatus, pruneThesisCache } from './radar_thesis_producer.mjs';
-import { enqueueBackgroundTask, enqueueMaintenanceTask, enqueueAnalyticsTask, enqueueRadarResearchTask, enqueueIngestionTask, getBackgroundTaskStatus } from './background_tasks.mjs';
+import { enqueueBackgroundTask, enqueueMaintenanceTask, enqueueAnalyticsTask, enqueueIngestionTask, getBackgroundTaskStatus } from './background_tasks.mjs';
 import { refreshEarningsCalendar, getNextEarnings, getAllUpcomingEarnings, getEarningsCalendarStatus, startEarningsCalendarScheduler, summarizeEarningsProximity } from './earnings_calendar.mjs';
-import { refreshEconomicCalendar, getUpcomingEconomicEvents, getMacroBlackoutStatus, startEconomicCalendarScheduler } from './economic_calendar.mjs';
-import { startTrackerOfficialNavScheduler, getTrackerOfficialNav, getTrackerOfficialNavRecent } from './hkex_li_nav.mjs';
+import { startTrackerOfficialNavScheduler, getTrackerOfficialNav, getTrackerOfficialNavRecent, runTrackerCalibration, calibrateTrackerManualNav } from './hkex_li_nav.mjs';
 import { refreshFxRates, getFxStatus } from './fx_rate.mjs';
 import { getIndexBarSnapshot } from './market_index_bar.mjs';
 import { buildStockDataHealth } from './stock_data_health.mjs';
-import { loadOptionsPersist, saveOptionsCache, scheduleOptionsScan, registerOptionsRoutes, getOptionsFlowFast } from './options_engine.mjs';
 import {
   maybeAlert, checkStockAlerts,
   loadAlertLog, loadAlertState,
@@ -80,9 +74,11 @@ import {
   etfAlertPrimed,
   sendRadarDigest,
 } from './alert_engine.mjs';
-import { handleCompanyProfilePost } from './server_route_handlers.mjs';
 import { registerMcpRoutes } from './mcp_server.mjs';
-// 专用启动入口会在业务模块求值前加载运行时配置。这里兼容直接导入 server.mjs 的测试。
+import { startRsi6, serveRsi6, getRsi6State, getRsi6Events, getRsi6SymbolDetail } from '../rsi6/scanner.mjs';
+import { getQuantMfSummary, ingestQuantMfPayload, runQuantMfPipeline } from './quant_mf_bridge.mjs';
+import { startQuantScheduler } from './quant_scheduler.mjs';
+// 兼容直接导入 server.mjs 的测试/开发入口。正式入口会在业务模块求值前加载运行时配置；
 // 此处调用保持幂等，但不再承担正式启动顺序保证。
 import { applyRadarRuntimeConfig } from './radar_runtime_config.mjs';
 applyRadarRuntimeConfig();
@@ -111,13 +107,13 @@ function isSameOriginRequest(req) {
 
 // Apply schema changes once in the owner process before the read-only child opens it.
 initializeRadarDb();
-const radarReadOptions={dbPath:MARKET_DB_PATH};
+const radarReadOptions={dbPath:fileURLToPath(new URL('./data/market_data.db',import.meta.url))};
 const radarQueries = new RadarQueryProcess(radarReadOptions);
 // Status must not wait behind a cold queue query; two bounded processes at most.
 const radarStatusQueries = new RadarQueryProcess(radarReadOptions);
 const invalidateRadarQueries=()=>{radarQueries.invalidate();radarStatusQueries.invalidate();};
 const getRadarScanStats = () => radarStatusQueries.query('stats');
-const listRadarResearchQueue = (options) => radarQueries.query('queue',{...options,discovery:true});
+const listRadarResearchQueue = (options) => radarQueries.query('queue',{...options,discovery:true,_fxSnapshot:getFxRates()});
 const getRadarDigestData = (market) => radarQueries.query('digest',{market,discovery:true});
 process.once('exit',()=>{radarQueries.close();radarStatusQueries.close();});
 
@@ -136,8 +132,11 @@ const mcpDeps = {
   getRadarDossierDetail,
   listRadarOpportunities,
   listRadarResearchQueue,
+  getRsi6State,
+  getRsi6Events,
+  getRsi6SymbolDetail,
+  getQuantMfSummary: () => getQuantMfSummary(getRadarDb()),
 };
-const QUOTES_HISTORY_FILE = path.join(APP_DIR, 'quotes_history.json'); // 股票报价/信号/盘前盘后历史（复盘用）
 const LOGS_DIR = path.join(process.cwd(), 'logs');
 // Bounded in-memory diagnostics; no per-stage SQLite writes.
 const eventLoopDelay = monitorEventLoopDelay({resolution: 20});
@@ -147,12 +146,11 @@ setInterval(()=>{
   eventLoopSample = {at:Date.now(),windowMs:10000,p95Ms:eventLoopDelay.percentile(95)/1e6,maxMs:eventLoopDelay.max/1e6};
   eventLoopDelay.reset();
 },10000).unref();
-const PERF_LOG_FILE = path.join(LOGS_DIR, 'perf.log'); // 慢请求(>=500ms)实时日志，便于 部署环境 上 tail -f
+const PERF_LOG_FILE = path.join(LOGS_DIR, 'perf.log'); // 慢请求(>=500ms)实时日志，便于实时排查
 
 // /health version information: Git metadata is refreshed asynchronously only.
-// P1-1 codex 复审：部署环境 部署不含 .git 目录（或残留旧 .git），导致 /health 的 git 信息全为 null 或失真。
-//   修复：优先读 .deploy-info.json（由 部署环境-deploy.ps1 在部署时写入，记录源端 commit hash/branch/
-//   dirty/commitTs/deployedAt），它是部署的可追溯来源；本地开发无此文件时回退到 .git。
+// Deployment metadata is preferred on a host without an authoritative .git checkout.
+// It records the source revision and deployment time; local development falls back to .git.
 let _healthGit = { hash:null, branch:null, dirty:null, commitTs:null };
 let _healthGitRefreshInFlight = false;
 
@@ -178,7 +176,7 @@ try {
 function refreshHealthGitMetadata() {
   if (_healthGitRefreshInFlight) return;
   const cwd = process.cwd();
-  // 优先：.deploy-info.json（部署时写入，是版本来源的真相，避免 部署环境 残留旧 .git 导致失真）
+  // Prefer deployment metadata when it is present; otherwise read local Git metadata.
   const deployInfoPath = path.join(cwd, '.deploy-info.json');
   if (fs.existsSync(deployInfoPath)) {
     try {
@@ -235,6 +233,8 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
 };
 
 // ---------- 控制中心（controlSettings 为 alert/radar/news 共享；alert/radar-alert 函数已拆到 ./alert_engine.mjs） ----------
@@ -323,259 +323,6 @@ function readBody(req) {
     req.on('error', () => resolve(''));
   });
 }
-// ---------- 空头情绪（美股 Yahoo 做空占比 · 港股 ETNET 沽空占成交） ----------
-// KR 市场暂无免费可靠的逐股空头源（KRX 官方免费但 API 握手未跑通），仅覆盖 US/HK。
-const SHORT_CACHE_FILE = path.join(APP_DIR, 'short_cache.json');
-const shortCache = new Map();   // symbol(upper) -> { updated, value }
-const SHORT_TTL = { US: 6 * 3600e3, HK: 12 * 3600e3, KR: 12 * 3600e3 };
-const SHORT_ERR_TTL = 10 * 60e3; // 错误结果短 TTL：10 分钟后重试，避免看板长时间卡在 ERR
-const shortRefreshInFlight = new Map();
-
-function loadShortPersist() {
-  try {
-    const c = JSON.parse(fs.readFileSync(SHORT_CACHE_FILE, 'utf8'));
-    if (c && typeof c === 'object') {
-      for (const [k, v] of Object.entries(c)) shortCache.set(k, { updated: (v && v.updated) || Date.now(), value: v.value });
-      console.log(`[short] 已从磁盘恢复空头缓存 (${Object.keys(c).length} 只)`);
-    }
-  } catch {}
-}
-function saveShortCache() {
-  try {
-    const o = {};
-    for (const [k, c] of shortCache) o[k] = { updated: c.updated, value: c.value };
-    fs.writeFileSync(SHORT_CACHE_FILE, JSON.stringify(o));
-  } catch {}
-}
-
-// Yahoo crumb 复用（30 分钟内有效，所有美股共用，避免重复握手）
-let yahooCrumb = null, yahooCrumbTs = 0, yahooCrumbPromise = null, yahooCookieFile = null;
-async function getYahooCrumb() {
-  const now = Date.now();
-  if (yahooCrumb && now - yahooCrumbTs < 30 * 60e3) return yahooCrumb;
-  if (yahooCrumbPromise) return yahooCrumbPromise;
-  yahooCrumbPromise = (async () => {
-    const cj = path.join(os.tmpdir(), 'yh_cookie_' + process.pid + '.txt');
-    try { await execAsync(`curl -s -c "${cj}" -o /dev/null "https://fc.yahoo.com" -w "%{http_code}"`, { timeout: 15000, stdio: 'ignore' }); } catch {}
-    const crumb = (await execAsync(`curl -s -b "${cj}" -c "${cj}" -H "User-Agent: Mozilla/5.0" "https://query1.finance.yahoo.com/v1/test/getcrumb"`, { timeout: 15000 })).toString('utf8').trim();
-    if (!crumb) throw new Error('yahoo crumb empty');
-    yahooCrumb = crumb; yahooCrumbTs = now; yahooCookieFile = cj;
-    return crumb;
-  })();
-  try { return await yahooCrumbPromise; } finally { yahooCrumbPromise = null; }
-}
-
-// 数值解析：处理 1,234 / 2.063B / 20.335% 等格式
-function parseShortNum(str) {
-  if (str == null) return null;
-  const s = String(str).trim().replace(/,/g, '');
-  const m = s.match(/^([\d.]+)\s*([BMK%]?)/);
-  if (!m) return null;
-  let v = parseFloat(m[1]); if (isNaN(v)) return null;
-  const u = m[2];
-  if (u === 'B') v *= 1e9; else if (u === 'M') v *= 1e6; else if (u === 'K') v *= 1e3;
-  return v;
-}
-function ddmmyyyyToIso(s) {
-  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || '');
-  if (!m) return s;
-  return `${m[3]}-${m[2]}-${m[1]}`;
-}
-
-// 美股：Yahoo quoteSummary defaultKeyStatistics（做空占流通股% / 做空股数 / 回补天数 / 流通股）
-async function fetchUsShort(symbol) {
-  let lastErr = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const crumb = await getYahooCrumb();
-      const cj = yahooCookieFile || path.join(os.tmpdir(), 'yh_cookie_' + process.pid + '.txt');
-      const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${symbol.toUpperCase()}?modules=defaultKeyStatistics&crumb=${encodeURIComponent(crumb)}`;
-      const txt = (await execAsync(`curl -s -m 15 -A "Mozilla/5.0" -b "${cj}" "${url}"`, { maxBuffer: 32 * 1024 * 1024, timeout: 20000 })).toString('utf8');
-      const d = JSON.parse(txt);
-      const r = d.quoteSummary && d.quoteSummary.result && d.quoteSummary.result[0];
-      if (!r) {
-        const errInfo = (d.quoteSummary && d.quoteSummary.error) ? JSON.stringify(d.quoteSummary.error) : '';
-        lastErr = new Error('no quoteSummary result ' + errInfo);
-        if (attempt === 0) { await new Promise(res => setTimeout(res, 1500)); continue; }
-        throw lastErr;
-      }
-      const k = r.defaultKeyStatistics || {};
-      const g = n => (k[n] && k[n].raw !== undefined) ? k[n].raw : (k[n] && k[n].fmt);
-      const pct = g('shortPercentOfFloat');
-      const sharesShort = g('sharesShort');
-      const ratio = g('shortRatio');
-      const floatShares = g('floatShares');
-      if (pct == null && sharesShort == null) throw new Error('no short data');
-      return {
-        market: 'US',
-        shortPercentOfFloat: pct != null ? +pct : null,
-        sharesShort: sharesShort != null ? +sharesShort : null,
-        shortRatio: ratio != null ? +ratio : null,
-        floatShares: floatShares != null ? +floatShares : null,
-        asOf: Date.now(),
-        source: 'Yahoo',
-      };
-    } catch (e) {
-      lastErr = e;
-      if (attempt === 0) { await new Promise(res => setTimeout(res, 1500)); continue; }
-      throw e;
-    }
-  }
-  throw lastErr || new Error('fetchUsShort failed');
-}
-
-// 港股：ETNET 逐股沽空页（HTML 表格解析 -> 沽空占成交% / 沽空股数 / 5日历史）
-async function fetchHkShort(code) {
-  const c = String(code).replace(/^0+/, ''); // 01810 -> 1810
-  const url = `https://www.etnet.com.hk/www/eng/stocks/realtime/quote_shortsell.php?code=${c}`;
-  const buf = await execAsync(`curl -s -m 20 -A "Mozilla/5.0" "${url}"`, { maxBuffer: 64 * 1024 * 1024, timeout: 25000 });
-  const s = buf.toString('utf8');
-  const re = /<table[\s\S]*?<\/table>/gi;
-  let m, table2 = null, i = 0;
-  while ((m = re.exec(s)) && i < 4) { i++; if (i === 2) { table2 = m[0]; break; } }
-  if (!table2) throw new Error('etnet: no table');
-  // ETNET 把多天数据平铺在单元格里（非标准 <tr> 分行），改为：提取全部单元格 -> 定位每个日期 -> 其后 7 个数值为一组
-  const cells = [...table2.matchAll(/<t[dh][\s\S]*?>([\s\S]*?)<\/t[dh]>/gi)]
-    .map(c => c[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim())
-    .filter(x => x.length);
-  const dateIdx = [];
-  cells.forEach((c, i) => { if (/^\d{2}\/\d{2}\/\d{4}$/.test(c)) dateIdx.push(i); });
-  if (!dateIdx.length) throw new Error('etnet: no data rows');
-  const history = [];
-  let latest = null;
-  for (const di of dateIdx) {
-    const seg = cells.slice(di + 1, di + 8); // 7 个数值：shares, value, avg5d, turnover, pctTurnover, totalShortValue, pctShortSellTurnover
-    if (seg.length < 7) continue;
-    const iso = ddmmyyyyToIso(cells[di]);
-    const pct = parseShortNum(seg[4]);       // % of Turnover
-    const shares = parseShortNum(seg[0]);    // Short Sell Shares
-    history.push({ date: iso, pct, shares });
-    if (!latest) {
-      latest = {
-        date: iso,
-        shortPctTurnover: pct,
-        shortShares: shares,
-        shortValue: parseShortNum(seg[1]),       // Total Value ($)
-        avg5dValue: parseShortNum(seg[2]),       // 5-Day Average ($)
-        turnover: parseShortNum(seg[3]),         // Turnover (当日总成交)
-        totalShortValue: parseShortNum(seg[5]),  // Total Short Sell Value
-        pctShortSellTurnover: parseShortNum(seg[6]), // % of Short Sell Turnover
-      };
-    }
-  }
-  if (!latest) throw new Error('etnet: parse fail');
-  return { market: 'HK', ...latest, history, asOf: Date.now(), source: 'ETNET' };
-}
-
-async function getShortData(symbol, market, force) {
-  const mkt = (market || 'US').toUpperCase();
-  const key = symbol.toUpperCase();
-  if (mkt !== 'US' && mkt !== 'HK') return { market: mkt, unsupported: true };
-  const c = shortCache.get(key);
-  const isErr = !!(c && c.value && c.value.error);
-  const ttl = isErr ? SHORT_ERR_TTL : (SHORT_TTL[mkt] || 6 * 3600e3);
-  if (!force && c && (Date.now() - c.updated) < ttl) return c.value;
-  let v;
-  try {
-    if (mkt === 'US') v = await fetchUsShort(symbol);
-    else v = await fetchHkShort(symbol);
-    v.updated = Date.now();
-  } catch (e) {
-    // 命中旧缓存则回退旧值（避免抖动导致看板空白），否则返回错误
-    if (c && c.value && !c.value.error) { c.value.updated = Date.now(); return c.value; }
-    v = { market: mkt, error: e.message, updated: Date.now() };
-  }
-  shortCache.set(key, { updated: Date.now(), value: v });
-  saveShortCache();
-  return v;
-}
-
-function refreshShortData(symbol, market, force = true) {
-  const key = String(symbol || '').toUpperCase();
-  if (!key) return Promise.resolve(null);
-  const active = shortRefreshInFlight.get(key);
-  if (active) return active;
-  const task = getShortData(key, market, force)
-    .finally(() => shortRefreshInFlight.delete(key));
-  shortRefreshInFlight.set(key, task);
-  return task;
-}
-
-// Short-interest data is low-frequency. A detail click should always render the
-// latest stored value immediately instead of waiting on Yahoo/ETNET.
-function getShortDataFast(symbol, market) {
-  const key = String(symbol || '').toUpperCase();
-  const mkt = String(market || 'US').toUpperCase();
-  if (mkt !== 'US' && mkt !== 'HK') return { symbol:key, market:mkt, unsupported:true };
-  const cached = shortCache.get(key);
-  const isErr = !!cached?.value?.error;
-  const ttl = isErr ? SHORT_ERR_TTL : (SHORT_TTL[mkt] || 6 * 3600e3);
-  const ageMs = cached ? Math.max(0, Date.now() - cached.updated) : null;
-  const stale = !cached || ageMs >= ttl || isErr;
-  if (stale) refreshShortData(key, mkt, true);
-  if (!cached) {
-    return { symbol:key, market:mkt, pending:true, cacheState:{ stale:true, refreshing:true, ageMs:null } };
-  }
-  return {
-    ...cached.value,
-    symbol:key,
-    cacheState:{ stale, refreshing:shortRefreshInFlight.has(key), ageMs },
-  };
-}
-
-// 后台空头扫描：只抓取过期的 US/HK 缓存项。空头是低频数据，缓存命中
-// 时不应再附加美股限流等待，否则会无谓阻塞新闻采集。
-// 使用 execAsync（非阻塞），不冻结事件循环。
-// /stock/short-scan 端点仅返回缓存，不再在请求处理器中发起网络调用。
-// 扫描范围：股票自选 + 杠杆 ETF 看板中 active 的 US/HK ETF（ETF 本身也有空头兴趣数据）。
-let shortScanRunning = false;
-async function backgroundShortScan() {
-  if (shortScanRunning) return;
-  shortScanRunning = true;
-  try {
-    // 合并去重：股票自选 + tracker US/HK ETF
-    const wl = getWatchlist();
-    const trackerShortTargets = (getTrackerPairs() || [])
-      .filter(p => p.active !== 0)
-      .map(p => ({ symbol: String(p.etf || '').toUpperCase(), market: String(p.etf_market || 'HK').toUpperCase() }))
-      .filter(x => x.symbol && (x.market === 'US' || x.market === 'HK'));
-    const seen = new Set();
-    const targets = [];
-    for (const w of wl) {
-      const mkt = (w.market || 'US').toUpperCase();
-      if (mkt !== 'US' && mkt !== 'HK') continue;
-      const key = w.symbol.toUpperCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      targets.push({ symbol: w.symbol, market: mkt });
-    }
-    for (const t of trackerShortTargets) {
-      if (seen.has(t.symbol)) continue;
-      seen.add(t.symbol);
-      targets.push(t);
-    }
-    for (const t of targets) {
-      const cached = shortCache.get(t.symbol.toUpperCase());
-      const isErr = !!cached?.value?.error;
-      const ttl = isErr ? SHORT_ERR_TTL : (SHORT_TTL[t.market] || 6 * 3600e3);
-      const stale = !cached || Date.now() - cached.updated >= ttl;
-      if (!stale) continue;
-      try { await refreshShortData(t.symbol, t.market, false); }
-      catch (e) { /* getShortData 内部已缓存错误值 */ }
-      if (t.market === 'US') await new Promise(r => setTimeout(r, 2500)); // 仅真实请求后限流
-    }
-    console.log(`[short] 后台扫描完成，${targets.length} 只标的（含 tracker ETF）`);
-  } catch (e) {
-    console.error('[short] 后台扫描异常:', e.message);
-  } finally {
-    shortScanRunning = false;
-  }
-}
-function queueShortScan() {
-  return enqueueAnalyticsTask('market:short-scan', () => backgroundShortScan(), { priority:'normal', dedupeKey:'market:short-scan' })
-    .catch(error => console.error('[short] 后台任务失败:', error.message));
-}
-
 // ---------- 2x ETF 追踪看板（自建数据层，不再依赖 3456 幽灵后端） ----------
 // 数据源（与 /stock 看板共用 fetchQuote 行情层）：
 //   HK / US / CN → 新浪主源（hq.sinajs.cn）+ 腾讯备份（qt.gtimg.cn）
@@ -607,9 +354,11 @@ async function curlText(url, opts = {}) {
 }
 async function backfillKnownTrackerFx(){
   const mapping={fx_skrwhkd:'KRWHKD=X'},pairs=[...new Set(trackerPairs.map(x=>x.fx_pair).filter(Boolean))],result=[];
+  const covMap=new Map(getTrackerFxCoverage().map(x=>[x.fx_pair,x.count]));
   for(const fxPair of pairs){const symbol=mapping[fxPair];if(!symbol){result.push({fx_pair:fxPair,status:'unsupported'});continue;}try{
-    const raw=await curlText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=2y&interval=1d`,{timeout:20}),j=JSON.parse(raw),r=j?.chart?.result?.[0],times=r?.timestamp||[],closes=r?.indicators?.quote?.[0]?.close||[];
-    const rows=times.map((ts,i)=>({date:new Date(Number(ts)*1000).toISOString().slice(0,10),close:Number(closes[i])})).filter(x=>x.close>0),count=importTrackerFxRows(fxPair,rows,'Yahoo historical');result.push({fx_pair:fxPair,status:'ok',count});
+    const range=(covMap.get(fxPair)||0)>=100?'1mo':'2y';
+    const raw=await curlText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${range}&interval=1d`,{timeout:20}),j=JSON.parse(raw),r=j?.chart?.result?.[0],times=r?.timestamp||[],closes=r?.indicators?.quote?.[0]?.close||[];
+    const rows=times.map((ts,i)=>({date:new Date(Number(ts)*1000).toISOString().slice(0,10),close:Number(closes[i])})).filter(x=>x.close>0),count=importTrackerFxRows(fxPair,rows,'Yahoo historical');result.push({fx_pair:fxPair,status:'ok',count,range});
   }catch(e){result.push({fx_pair:fxPair,status:'error',error:e.message});}}
   console.log('[tracker-fx] historical backfill '+JSON.stringify(result));return result;
 }
@@ -650,7 +399,7 @@ async function fetchPairFx(pair) {
   const etfMarket = String(pair.etf_market || '').toUpperCase();
   const undMarket = String(pair.underlying_market || '').toUpperCase();
   if (etfMarket === 'HK' && undMarket === 'KR') {
-    const [usdkrw, usdhkd] = await Promise.all([fetchFxPair('fx_skrwusd'), fetchFxPair('fx_susdhkd')]);
+    const [usdkrw, usdhkd] = await Promise.all([fetchFxPair('fx_susdkrw'), fetchFxPair('fx_susdhkd')]);
     if (usdkrw && usdhkd
         && isFinite(usdkrw.price) && usdkrw.price > 0
         && isFinite(usdkrw.prevClose) && usdkrw.prevClose > 0
@@ -659,7 +408,7 @@ async function fetchPairFx(pair) {
       return {
         price: usdhkd.price / usdkrw.price,
         prevClose: usdhkd.prevClose / usdkrw.prevClose,
-        source: 'derived:fx_skrwusd+fx_susdhkd',
+        source: 'derived:fx_susdkrw+fx_susdhkd',
       };
     }
   }
@@ -687,36 +436,49 @@ async function fetchPairData(pair) {
 //      多会话 nav = etfBaseClose × Πfactor，navMethod='daily_reset_with_fx'。
 //      anchorPremium 记录锚点日 ETF 市价相对同日官方 NAV 的偏离（无官方值时 null），
 //      用来量化"市价锚 vs 官方净值"带来的系统性误差。
-function computeNav(pair, etf, und, fx, dailyContextPrebuilt = null) {
+function computeNav(pair, etf, und, fx, dailyContextPrebuilt = null, marketCtx = {}) {
+  const etfMarket = String(pair.etf_market || 'HK').toUpperCase();
+  const undMarket = pair.underlying_market ? String(pair.underlying_market).toUpperCase() : null;
   const etfPrice = etf ? etf.price : null;
   const undPrice = und ? und.price : null;
-  let nav = null, premium = null, undRet = null;
+  let nav = null, premium = null, undRet = null, rawNav = null, rawPremium = null, calibrationDriftPct = 0;
   let navQuality = 'unavailable', navMethod = 'none', navSessions = 0, navAnchorDate = null;
   let underlyingStale = false, anchorPremium = null, anchorNav = null, premiumSource = 'none';
+  // C1/C6: 统一使用市场本地交易日（修复美股跨北京时间午夜误切至次日）
+  const quoteDate = providerIsoDate(etf?.providerTime, etfMarket);
+  const underlyingIsoDate = providerIsoDate(und?.providerTime, undMarket);
+  // C1/C6: 休市锁价保护：两地均已休市时优先采用交易所常规收盘正股与同日 FX 收盘，避免 Nextrade 盘后价或夜间 FX 波动制造假溢价
+  let effectiveUndPrice = undPrice;
+  let effectiveFxPrice = fx ? fx.price : null;
+  if (marketCtx.etfOpen === false && marketCtx.undOpen === false && quoteDate) {
+    if (pair.underlying && underlyingIsoDate === quoteDate) {
+      const benchUnd = getTrackerCloseOnDate(pair.underlying, quoteDate, undMarket);
+      if (benchUnd > 0) effectiveUndPrice = benchUnd;
+    }
+    if (pair.fx_pair) {
+      const benchFx = getTrackerFxCloseOnDate(pair.fx_pair, quoteDate);
+      if (benchFx > 0) effectiveFxPrice = benchFx;
+    }
+  }
   // 正股实时收益：官方 NAV 分支同样要提供给上游做极端波动判断，与 NAV 口径无关
-  if (etf && und && fx && isFinite(und.prev) && und.prev > 0 && Number.isFinite(undPrice)
-      && isFinite(fx.price) && fx.price > 0 && isFinite(fx.prevClose) && fx.prevClose > 0) {
-    undRet = (undPrice * fx.price) / (und.prev * fx.prevClose) - 1;
+  if (etf && und && fx && isFinite(und.prev) && und.prev > 0 && Number.isFinite(effectiveUndPrice)
+      && isFinite(effectiveFxPrice) && effectiveFxPrice > 0 && isFinite(fx.prevClose) && fx.prevClose > 0) {
+    undRet = (effectiveUndPrice * effectiveFxPrice) / (und.prev * fx.prevClose) - 1;
   }
   // 官方 NAV 优先：仅当 ETF 报价日期与官方披露日期同日时命中（盘中不命中，继续走模型）
-  const etfQuoteDate = String(etf?.providerTime||'').replace(/\D/g,'').slice(0,8);
-  const quoteDate = /^\d{8}$/.test(etfQuoteDate)
-    ? `${etfQuoteDate.slice(0,4)}-${etfQuoteDate.slice(4,6)}-${etfQuoteDate.slice(6,8)}`
-    : null;
   const official = quoteDate ? getTrackerOfficialNav(pair.id, quoteDate) : null;
   if (official && Number(official.nav) > 0) {
     nav = Number(official.nav);
+    rawNav = nav;
     navQuality = 'official'; navMethod = 'official_close'; navSessions = 1; navAnchorDate = String(official.date);
     premiumSource = 'official';
     const officialPremium = Number(official.premium);
     premium = Number.isFinite(officialPremium) ? officialPremium
       : (etfPrice != null ? (etfPrice - nav) / nav * 100 : null);
-    return { etfPrice, undPrice, nav, premium, undRet, navQuality, navMethod, navSessions, navAnchorDate, underlyingStale, anchorPremium, anchorNav, premiumSource, anchorSource: 'official' };
+    rawPremium = premium;
+    return { etfPrice, undPrice: effectiveUndPrice, nav, rawNav, premium, rawPremium, calibrationDriftPct: 0, undRet, navQuality, navMethod, navSessions, navAnchorDate, underlyingStale, anchorPremium, anchorNav, premiumSource, anchorSource: 'official' };
   }
-  // 官方 NAV 锚点（固定时段基准重置）：
-  //   nav_t = anchorNav × (1 + lev × (und_t / anchorUnd − 1)) × (fx_t / anchorFx)
-  // 锚点由 hkex_li_nav 在官方 NAV 抓取成功后重建落表；表里没有时这里按同一套校验动态解析。
-  // 只有锚点缺失时才回退旧的"ETF 市价锚"模型——那实际上算的是溢价变化量，盘中会随 ETF 波动剧烈跳动。
+  // 官方 NAV 锚点（固定时段基准重置 + 多日复利 + 因果日均漂移补偿）
   let anchorSource = 'none';
   const resolveAnchor = () => {
     const stored = getTrackerNavAnchor(pair.id, quoteDate);
@@ -726,68 +488,91 @@ function computeNav(pair, etf, und, fx, dailyContextPrebuilt = null) {
         date: String(stored.anchor_date), nav: Number(stored.anchor_nav),
         und: Number(stored.anchor_und), fx: Number(stored.anchor_fx),
         etfClose: etfClose > 0 ? etfClose : null,
+        driftPct: Number.isFinite(Number(stored.drift_pct)) ? Number(stored.drift_pct) : null,
       };
     }
-    // 锚点表尚未重建（如调度任务还没跑过）：从最近的官方 NAV 往前找一条正股收盘 + 同日汇率齐备的记录
     for (const row of getTrackerOfficialNavRecent(pair.id, 12)) {
       const date = String(row.date || '');
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date >= quoteDate) continue;
-      const undClose = getTrackerCloseOnDate(pair.underlying, date);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !quoteDate || date >= quoteDate) continue;
+      const undClose = getTrackerCloseOnDate(pair.underlying, date, undMarket);
       if (!(undClose > 0)) continue;
       const fxClose = pair.fx_pair ? getTrackerFxCloseOnDate(pair.fx_pair, date) : 1;
       if (!(fxClose > 0)) continue;
-      return { date, nav: Number(row.nav), und: undClose, fx: fxClose, etfClose: getTrackerCloseOnDate(pair.etf, date) };
+      return { date, nav: Number(row.nav), und: undClose, fx: fxClose, etfClose: getTrackerCloseOnDate(pair.etf, date, etfMarket), driftPct: null };
     }
     return null;
   };
-  if (etf && und && fx && quoteDate && Number.isFinite(undPrice) && undPrice > 0
-      && isFinite(fx.price) && fx.price > 0) {
+  if (etf && und && fx && quoteDate && Number.isFinite(effectiveUndPrice) && effectiveUndPrice > 0
+      && isFinite(effectiveFxPrice) && effectiveFxPrice > 0) {
     const lev = Number(pair.leverage) || 2;
-    const anchor = resolveAnchor();
+    let anchor = resolveAnchor();
+    if (anchor && etf.prev > 0 && anchor.etfClose > 0) {
+      const gapDays = (Date.parse(`${quoteDate}T00:00:00Z`) - Date.parse(`${anchor.date}T00:00:00Z`)) / 86400000;
+      if (gapDays <= 5 && Math.abs(etf.prev / anchor.etfClose - 1) > 0.35) {
+        anchor = null;
+        anchorSource = 'split_guarded';
+      }
+    }
     if (anchor) {
-      nav = anchor.nav * (1 + lev * (undPrice / anchor.und - 1)) * (fx.price / anchor.fx);
-      navQuality = 'aligned'; navMethod = 'official_nav_anchor'; navSessions = 1;
+      const dailyContext = dailyContextPrebuilt !== null
+        ? dailyContextPrebuilt
+        : getTrackerDailyContext(pair.etf, pair.underlying, pair.fx_pair, etf?.providerTime, effectiveUndPrice, effectiveFxPrice,
+            und?.providerTime, { etfMarket, underlyingMarket: undMarket });
+      underlyingStale = !!dailyContext.underlyingStale;
+      const intermediate = (dailyContext?.underlyingRows || [])
+        .filter(r => r.date > anchor.date && r.date < quoteDate && Number(r.close) > 0);
+      const steps = [
+        { date: anchor.date, close: anchor.und, fx: anchor.fx },
+        ...intermediate.map(r => ({
+          date: r.date,
+          close: Number(r.close),
+          fx: pair.fx_pair ? (Number(dailyContext?.fxByDate?.[r.date]) || getTrackerFxCloseOnDate(pair.fx_pair, r.date) || anchor.fx) : 1,
+        })),
+        { date: quoteDate, close: effectiveUndPrice, fx: effectiveFxPrice },
+      ];
+      let factor = 1;
+      for (let i = 1; i < steps.length; i++) {
+        const prevStep = steps[i - 1], curStep = steps[i];
+        if (prevStep.close > 0 && curStep.close > 0 && prevStep.fx > 0 && curStep.fx > 0) {
+          factor *= Math.max(0.01, 1 + lev * (curStep.close / prevStep.close - 1)) * (curStep.fx / prevStep.fx);
+        }
+      }
+      navSessions = Math.max(1, steps.length - 1);
+      const dailyDrift = Number.isFinite(anchor.driftPct) && anchor.driftPct !== 0
+        ? anchor.driftPct / 100
+        : (Number(pair.annual_cost_pct) > 0 ? Number(pair.annual_cost_pct) / 100 / 252 : 0);
+      calibrationDriftPct = +(dailyDrift * 100).toFixed(4);
+      rawNav = anchor.nav * factor;
+      nav = rawNav / Math.pow(1 + dailyDrift, navSessions);
+      navQuality = 'aligned'; navMethod = 'official_nav_anchor';
       navAnchorDate = anchor.date; anchorNav = anchor.nav; anchorSource = 'official';
       anchorPremium = anchor.etfClose > 0 ? (anchor.etfClose / anchor.nav - 1) * 100 : null;
       premiumSource = 'model';
-      const dailyContext = dailyContextPrebuilt !== null
-        ? dailyContextPrebuilt
-        : getTrackerDailyContext(pair.etf, pair.underlying, pair.fx_pair, etfQuoteDate, undPrice, fx.price,
-            String(und.providerTime||'').replace(/\D/g,'').slice(0,8));
-      underlyingStale = !!dailyContext.underlyingStale;
-      const underlyingQuoteDate = String(und.providerTime||'').replace(/\D/g,'').slice(0,8);
-      if (underlyingQuoteDate && etfQuoteDate !== underlyingQuoteDate) {
-        // 正股报价停在上一交易日：用锚点外推会放大误差，降级并明确标注
+      if (underlyingIsoDate && quoteDate !== underlyingIsoDate) {
         navQuality = 'date_mismatch'; navMethod = 'cross_market_stale_date'; underlyingStale = true;
       }
-      if (nav > 0) premium = (etfPrice - nav) / nav * 100;
-      return { etfPrice, undPrice, nav, premium, undRet, navQuality, navMethod, navSessions, navAnchorDate, underlyingStale, anchorPremium, anchorNav, premiumSource, anchorSource };
+      if (rawNav > 0 && etfPrice != null) rawPremium = (etfPrice - rawNav) / rawNav * 100;
+      if (nav > 0 && etfPrice != null) premium = (etfPrice - nav) / nav * 100;
+      return { etfPrice, undPrice: effectiveUndPrice, nav, rawNav, premium, rawPremium, calibrationDriftPct, undRet, navQuality, navMethod, navSessions, navAnchorDate, underlyingStale, anchorPremium, anchorNav, premiumSource, anchorSource };
     }
   }
   if (etf && und && fx
       && isFinite(etf.prev) && etf.prev > 0
       && isFinite(und.prev) && und.prev > 0
-      && isFinite(fx.price) && fx.price > 0
+      && isFinite(effectiveFxPrice) && effectiveFxPrice > 0
       && isFinite(fx.prevClose) && fx.prevClose > 0) {
     const lev = Number(pair.leverage) || 2;
     nav = etf.prev * (1 + lev * undRet);
     navQuality = 'aligned'; navMethod = 'single_session_price_anchor'; navSessions = 1;
-    anchorSource = 'model_fallback';
-    // 复用调用方预构建的 dailyContext，避免同一 pair 内重复查询 tracker_fx_daily/stock_kline
+    if (anchorSource === 'none') anchorSource = 'model_fallback';
     const dailyContext = dailyContextPrebuilt !== null
       ? dailyContextPrebuilt
       : getTrackerDailyContext(pair.etf, pair.underlying, pair.fx_pair,
-          String(etf.providerTime||'').replace(/\D/g,'').slice(0,8), undPrice, fx.price,
-          String(und.providerTime||'').replace(/\D/g,'').slice(0,8));
+          etf?.providerTime, effectiveUndPrice, effectiveFxPrice,
+          und?.providerTime, { etfMarket, underlyingMarket: undMarket });
     underlyingStale = !!dailyContext.underlyingStale;
-    // prev 日期对齐校验：ETF 和正股 K 线"第二近日"（即 prev 日）不一致 → 跨市场休市导致 prev 错位
-    // 单会话公式 nav = etf.prev × (1 + lev × undRet) 隐含假设 prev 同日，prev 错位时该公式失效
-    // K 线缺失时 prevDatesKnown=false，保守认为对齐（不降级），避免误判
     const prevDatesKnown = dailyContext.etfPrevKlineDate != null && dailyContext.undPrevKlineDate != null;
     const prevDatesAligned = !prevDatesKnown || dailyContext.etfPrevKlineDate === dailyContext.undPrevKlineDate;
-    // 多会话复利触发条件：
-    //   1. sessions > 1：多日复利（原逻辑）
-    //   2. prevDatesKnown && !prevDatesAligned：prev 错位，单会话公式不可用，必须走多会话
     const multiSessionTriggered = dailyContext.available && (dailyContext.sessions > 1 || (prevDatesKnown && !prevDatesAligned));
     if (multiSessionTriggered) {
       let factor = 1;
@@ -806,8 +591,6 @@ function computeNav(pair, etf, und, fx, dailyContextPrebuilt = null) {
         navAnchorDate = dailyContext.etfBaseDate;
       }
     }
-    // 锚点溢价：模型以 ETF 市价为锚，锚点市价相对同日官方 NAV 的偏离即系统性误差来源。
-    // 官方 NAV 未覆盖锚点日时保持 null（不猜、不外推）。
     if (multiSessionTriggered && dailyContext.etfBaseDate) {
       navAnchorDate = dailyContext.etfBaseDate;
     } else if (!multiSessionTriggered && dailyContext.etfPrevKlineDate) {
@@ -821,29 +604,22 @@ function computeNav(pair, etf, und, fx, dailyContextPrebuilt = null) {
         anchorPremium = (anchorPrice / anchorNav - 1) * 100;
       }
     }
-    // 实时报价日期错位校验：今天 HK 开盘但 KR 休市（或反之），underlyingPrice 为过时报价
-    const underlyingQuoteDate = String(und.providerTime||'').replace(/\D/g,'').slice(0,8);
-    if (etfQuoteDate && underlyingQuoteDate && etfQuoteDate !== underlyingQuoteDate) {
+    if (quoteDate && underlyingIsoDate && quoteDate !== underlyingIsoDate) {
       navQuality = 'date_mismatch'; navMethod = 'cross_market_stale_date'; underlyingStale = true;
     }
-    // 防御层 1：多会话未触发 + prev 已知且错位（K 线不足无法走多会话，但 prev 来自不同交易日）
-    // 单会话 nav 不可信，降级为 date_mismatch
     if (!multiSessionTriggered && prevDatesKnown && !prevDatesAligned && nav != null && navQuality !== 'date_mismatch') {
       navQuality = 'date_mismatch'; navMethod = 'single_session_prev_misaligned'; underlyingStale = true;
     }
-    // 防御层 2：跨市场 pair + K 线不足导致 prevDatesKnown=false（如 ETF K 线缺失）
-    // 单会话公式隐含 prev 同日假设，跨市场场景下任一边休市都会让 prev 错位；
-    // K 线缺失时无法验证对齐，保守降级，避免给出虚假的"精确"premium。
-    // 同市场 pair 不受影响（同一市场历法，prev 不会错位）
     if (!multiSessionTriggered && !prevDatesKnown
         && String(pair.etf_market||'').toUpperCase() !== String(pair.underlying_market||'').toUpperCase()
         && nav != null && navQuality !== 'date_mismatch') {
       navQuality = 'date_mismatch'; navMethod = 'cross_market_kline_blind'; underlyingStale = true;
     }
-    if (nav > 0) premium = (etfPrice - nav) / nav * 100;
+    if (nav > 0 && etfPrice != null) premium = (etfPrice - nav) / nav * 100;
+    rawNav = nav; rawPremium = premium;
     if (nav != null) premiumSource = 'model';
   }
-  return { etfPrice, undPrice, nav, premium, undRet, navQuality, navMethod, navSessions, navAnchorDate, underlyingStale, anchorPremium, anchorNav, premiumSource, anchorSource };
+  return { etfPrice, undPrice: effectiveUndPrice, nav, rawNav, premium, rawPremium, calibrationDriftPct, undRet, navQuality, navMethod, navSessions, navAnchorDate, underlyingStale, anchorPremium, anchorNav, premiumSource, anchorSource };
 }
 
 // 3. EWMA 方差 → 年化波动率损耗 + 日波动率（用于动态阈值）
@@ -880,42 +656,6 @@ function computeVolDecay(pair, etf, und, fx, dailyContextPrebuilt = null) {
     volDecayPctAnn: 0.5 * lev * (lev - 1) * ewmaVar * 252 * 100,
     underlyingVolDaily: Math.sqrt(ewmaVar)
   };
-}
-
-// 4. 期权 + 空头情绪（option_bearish_divergence / short_squeeze_risk gate 用）
-function fetchSentiment(pair) {
-  let optionSentiment = null, shortSentiment = null, optionSource = null;
-  const etfMktU = String(pair.etf_market || 'HK').toUpperCase();
-  const etfSymU = String(pair.etf || '').toUpperCase();
-  if (etfMktU === 'US') {
-    // US ETF 自身有 CBOE 期权链
-    const opt = getOptionsFlowFast(etfSymU);
-    if (opt && !opt.error && !opt.pending && opt.sentiment) {
-      optionSentiment = { score: opt.sentiment.score, bias: opt.sentiment.bias,
-        bullPremium: opt.sentiment.bullPremium, bearPremium: opt.sentiment.bearPremium,
-        maxNotional: opt.summary?.maxNotional || 0 };
-      optionSource = 'etf_cboe';
-    }
-  } else {
-    // HK/KR ETF 期权替代源：用 US 正股的 CBOE 期权情绪作代理（underlying_market=US 时）
-    const undMktU = String(pair.underlying_market || '').toUpperCase();
-    const undSymU = String(pair.underlying || '').toUpperCase();
-    if (undMktU === 'US' && undSymU) {
-      const opt = getOptionsFlowFast(undSymU);
-      if (opt && !opt.error && !opt.pending && opt.sentiment) {
-        optionSentiment = { score: opt.sentiment.score, bias: opt.sentiment.bias,
-          bullPremium: opt.sentiment.bullPremium, bearPremium: opt.sentiment.bearPremium,
-          maxNotional: opt.summary?.maxNotional || 0 };
-        optionSource = 'underlying_cboe_proxy';
-      }
-    }
-  }
-  const sh = shortCache.get(etfSymU);
-  if (sh && sh.value && !sh.value.error && !sh.value.unsupported) {
-    const pct = sh.value.shortPctTurnover != null ? sh.value.shortPctTurnover : sh.value.shortPercentOfFloat;
-    if (pct != null) shortSentiment = { shortPct: +pct, sharesShort: sh.value.sharesShort || null };
-  }
-  return { optionSentiment, shortSentiment, optionSource };
 }
 
 // 5. 正股财报日历（pre_earnings_blackout / post_earnings_window gate 用）
@@ -1010,26 +750,35 @@ function checkRiskOverrides(pair, ctx, state) {
 async function computePair(pair, runtime = {}) {
   const id = pair.id;
   const etfMarketStatus = getMarketStateFor(String(pair.etf_market || 'HK').toUpperCase());
+  const underlyingMarketStatus = pair.underlying_market
+    ? getMarketStateFor(String(pair.underlying_market).toUpperCase()) : null;
   const productEntry = getProductEntryStatus(pair);
   // 1. 并行抓取数据
   const { etf, und, fx } = await fetchPairData(pair);
-  const fxDate = String(und?.providerTime||etf?.providerTime||'').replace(/\D/g,'').slice(0,8).replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
-  if (fx && pair.fx_pair) recordTrackerFxDaily(pair.fx_pair, fxDate, fx.price, fx.source||'live');
+  const fxDate = providerIsoDate(und?.providerTime || etf?.providerTime, pair.underlying_market || pair.etf_market);
+  if (fx && pair.fx_pair && fxDate) recordTrackerFxDaily(pair.fx_pair, fxDate, fx.price, fx.source||'live');
+  if (underlyingMarketStatus?.state === 'open' && und?.prev > 0 && pair.underlying && pair.underlying_market) {
+    const prevTradingDay = lastCompletedTradingDate(pair.underlying_market);
+    if (prevTradingDay && !getTrackerCloseOnDate(pair.underlying, prevTradingDay, pair.underlying_market)) {
+      recordTrackerUnderlyingClose(pair.underlying_market, pair.underlying, prevTradingDay, und.prev, 'prev_fallback');
+    }
+  }
   // 1.5 一次构建 dailyContext，供 computeNav 和 computeVolDecay 复用（避免同一 pair 内重复查询 tracker_fx_daily/stock_kline）
   // 传入 underlyingQuoteDate 用于检测正股市场休市（跨市场 ETF 关键：HK/KR/US 节假日不同步）
   const dailyContextForPair = (etf && und && fx)
     ? getTrackerDailyContext(pair.etf, pair.underlying, pair.fx_pair,
-        String(etf.providerTime||'').replace(/\D/g,'').slice(0,8), und.price, fx.price,
-        String(und.providerTime||'').replace(/\D/g,'').slice(0,8))
+        etf?.providerTime, und.price, fx.price,
+        und?.providerTime, { etfMarket: pair.etf_market, underlyingMarket: pair.underlying_market })
     : null;
   // 2. NAV + 溢价
-  const navResult = computeNav(pair, etf, und, fx, dailyContextForPair);
-  const { etfPrice, undPrice, nav, premium, undRet, navQuality, navMethod, navSessions, navAnchorDate, underlyingStale, anchorPremium, anchorNav, premiumSource, anchorSource } = navResult;
+  const navResult = computeNav(pair, etf, und, fx, dailyContextForPair, {
+    etfOpen: etfMarketStatus.open === true,
+    undOpen: underlyingMarketStatus ? underlyingMarketStatus.open === true : false,
+  });
+  const { etfPrice, undPrice, nav, rawNav, premium, rawPremium, calibrationDriftPct, undRet, navQuality, navMethod, navSessions, navAnchorDate, underlyingStale, anchorPremium, anchorNav, premiumSource, anchorSource } = navResult;
   // 跨市场收盘缺口标注：ETF 仍在交易但正股市场已收盘（典型 KR 15:30 KST=14:30 HKT 收盘后，
   // 港股仍交易到 16:00）。这段窗口正股报价冻结、ETF 仍在波动，模型外推必然产生虚假溢价且无法消除。
   // 这里只打标签、不改数值，接口与前端据此把它当"参考值"而不是精确值展示。
-  const underlyingMarketStatus = pair.underlying_market
-    ? getMarketStateFor(String(pair.underlying_market).toUpperCase()) : null;
   let premiumReliability = 'ok';
   if (premium == null) premiumReliability = 'unavailable';
   else if (premiumSource === 'model' && etfMarketStatus.session === 'open'
@@ -1054,16 +803,15 @@ async function computePair(pair, runtime = {}) {
   const navAudit = getTrackerNavAudit(id);
   const navRepairRate = (navAudit && Number.isFinite(navAudit.next_day_repair_rate)) ? navAudit.next_day_repair_rate : null;
   const navAuditSamples = navAudit ? navAudit.sample_count : 0;
-  // 4. 期权/空头情绪
-  const { optionSentiment, shortSentiment, optionSource } = fetchSentiment(pair);
   // 5. 财报日历
   const { daysToEarnings, postEarningsDays, earnings, policy: earningsPolicy } = fetchEarnings(pair);
   // 信号评估
   const sig = evaluateTrackerSignal({ premium, leverage: pair.leverage, underlyingReturnPct: undRet!=null?undRet*100:null,
     etfReturnPct, positionShares: trackerPosition?.shares||0, positionDrawdownPct,
-    etfProviderTime: etf?.providerTime, underlyingProviderTime: und?.providerTime, underlyingAnalysis, navQuality, liquidityStatus, premiumBands,
+    etfProviderTime: etf?.providerTime, underlyingProviderTime: und?.providerTime,
+    etfMarket: pair.etf_market, underlyingAnalysis, navQuality, liquidityStatus, premiumBands,
     navRepairRate, navAuditSamples, volDecayPctAnn, underlyingVolDaily,
-    optionSentiment, shortSentiment, daysToEarnings, postEarningsDays,
+    optionSentiment: null, shortSentiment: null, daysToEarnings, postEarningsDays,
     earningsGateVerified: earnings?.event_gate_verified === true, earningsPolicy,
     productEntryEligible: productEntry.eligible, productEntryReason: productEntry.reason,
     underlyingMarket: pair.underlying_market });
@@ -1173,7 +921,11 @@ async function computePair(pair, runtime = {}) {
     fx_rate: fx ? fx.price : null, fx_prev: fx ? fx.prevClose : null, fx_source: fx ? fx.source : null,
     underlying_return: undRet != null ? +(undRet*100).toFixed(4) : null,
     nav: nav != null ? +nav.toFixed(4) : null,
+    raw_nav: rawNav != null ? +rawNav.toFixed(4) : null,
     premium: premium != null ? +premium.toFixed(4) : null,
+    raw_premium: rawPremium != null ? +rawPremium.toFixed(4) : null,
+    calibration_drift_pct: calibrationDriftPct ?? 0,
+    calibrated: anchorSource === 'official',
     signal: executionAction,
     original_signal: originalSignal ? DashboardActions.normalize(originalSignal, { hasPosition }) : null,
     strength: sig.strength, reason: effectiveReason,
@@ -1219,7 +971,7 @@ async function computePair(pair, runtime = {}) {
     vol_decay_pct_ann: sig.volDecayPctAnn,
     nav_repair_rate: navRepairRate, nav_audit_samples: navAuditSamples,
     cross_market_gap_risk: crossMarketGapRisk, stale_price_suspect: stalePriceSuspect,
-    option_sentiment: optionSentiment, option_source: optionSource, short_sentiment: shortSentiment,
+    option_sentiment: null, option_source: null, short_sentiment: null,
     days_to_earnings: daysToEarnings, post_earnings_days: postEarningsDays,
     earnings, earnings_policy: earningsPolicy,
     signal_cooldown: signalCooldown,
@@ -1248,7 +1000,7 @@ async function refreshTracker() {
     const fxStartedAt=Date.now();
     if (hasKrwExposure) {
       try {
-        const usdkrw = await fetchFxPair('fx_skrwusd');
+        const usdkrw = await fetchFxPair('fx_susdkrw');
         if (usdkrw && Number.isFinite(usdkrw.price) && usdkrw.price > 0) setKrwPerUsd(usdkrw.price);
       } catch (e) { /* 静默失败，沿用上一次注入值或默认 1300 */ }
     }
@@ -1300,9 +1052,9 @@ async function refreshTracker() {
       // 正式日样本只在「两地都已收盘」且「ETF / 正股报价同为同一交易日」时才封口：
       // 任一市场仍在交易、或一方报价停留在上一交易日（跨市场休市）时，溢价必然失真，
       // 不允许进入阈值、分位与次日修复统计。
-      const premiumDate = String(rec.etf_provider_time || '').replace(/\D/g, '').slice(0, 8).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
-      const etfProviderDate = String(rec.etf_provider_time || '').replace(/\D/g, '').slice(0, 8);
-      const undProviderDate = String(rec.underlying_provider_time || '').replace(/\D/g, '').slice(0, 8);
+      const premiumDate = providerIsoDate(rec.etf_provider_time, pair.etf_market);
+      const etfProviderDate = premiumDate;
+      const undProviderDate = providerIsoDate(rec.underlying_provider_time, pair.underlying_market);
       const undMarket = pair.underlying_market ? getMarketStateFor(String(pair.underlying_market).toUpperCase()) : null;
       const bothClosed = etfMarket.session === 'closed' && (!undMarket || undMarket.session === 'closed');
       const sameProviderDate = !pair.underlying || (!!etfProviderDate && etfProviderDate === undProviderDate);
@@ -1389,33 +1141,9 @@ function sendFile(res, filePath) {
   });
 }
 
-// ---------- 股票报价历史持久化（落盘，支持复盘） ----------
-// 三类数据来自 3456 实时代理，原本只在内存/一次性 HTTP 响应里，重启即丢。
-// 这里在代理转发的同时把 JSON 响应落盘到 quotes_history.json，按端点分桶滚动保留。
-let quotesHistory = { snapshot: [], analysis: [], extended: [] }; // 每桶: [{ ts, q, data }]
-function loadQuotesHistory() {
-  try {
-    const h = JSON.parse(fs.readFileSync(QUOTES_HISTORY_FILE, 'utf8'));
-    if (h && typeof h === 'object') quotesHistory = { snapshot: h.snapshot || [], analysis: h.analysis || [], extended: h.extended || [] };
-    console.log(`[quotes] 已从磁盘恢复报价历史 (snapshot=${quotesHistory.snapshot.length}, analysis=${quotesHistory.analysis.length}, extended=${quotesHistory.extended.length})`);
-  } catch {}
-}
-function appendQuoteHistory(kind, q, data) {
-  const arr = quotesHistory[kind] || (quotesHistory[kind] = []);
-  arr.push({ ts: Date.now(), q, data });
-  if (arr.length > 2000) arr.splice(0, arr.length - 2000); // 滚动保留约 16 小时(每 ~30s 一次)
-}
-function saveQuotesHistory() {
-  const started=Date.now();
-  try { fs.writeFileSync(QUOTES_HISTORY_FILE, JSON.stringify(quotesHistory)); } catch {}
-  const elapsed=Date.now()-started;
-  if(elapsed>=250)console.log(`[perf] saveQuotesHistory ${elapsed}ms`);
-}
-
 // 3456 反向代理与 reconcile 已移除：股票监控看板完全本地化（./stock_engine.mjs）。
 
 // ---------- 主服务 ----------
-import { startRsi6, serveRsi6 } from '../rsi6/scanner.mjs';
 
 const server = http.createServer(async (req, res) => {
   const requestStartedAt = Date.now();
@@ -1436,6 +1164,7 @@ const server = http.createServer(async (req, res) => {
   const isApiPath = p === '/mcp' || p === '/stock-snapshot' || p === '/stock-analysis'
     || p.startsWith('/stock/') || p.startsWith('/stock-') || p.startsWith('/tracker/')
     || p.startsWith('/radar/') || p.startsWith('/news/') || p.startsWith('/alerts')
+    || p.startsWith('/quant/')
     || p === '/control/status' || p === '/control/settings' || p === '/market/index-bar' || p === '/market/status'
     || p === '/data/health' || p === '/data/health/recheck';
   if (isApiPath) {
@@ -1461,34 +1190,27 @@ const server = http.createServer(async (req, res) => {
   else if (p === '/stock') file = path.join(APP_DIR, 'stock.html');
   else if (p === '/macro') file = path.join(APP_DIR, 'macro.html');
   else if (p === '/macro.js') file = path.join(APP_DIR, 'macro.js');
-  else if (p === '/lab') file = path.join(APP_DIR, 'scenario-research.html');
   else if (p === '/tracker') file = path.join(APP_DIR, 'tracker.html');
   else if (p === '/radar') file = path.join(APP_DIR, 'radar.html');
-  else if (p === '/radar-v2') { res.writeHead(301, { Location: '/radar' }); res.end(); return; } // v2 改名后的旧入口别名
   else if (p === '/control') file = path.join(APP_DIR, 'control.html');
-  else if (p === '/scenario-research') { res.writeHead(302, { Location: '/lab' }); res.end(); return; } // 旧技术路由保留为实验室入口别名
   else if (p === '/shared.css') file = path.join(APP_DIR, 'shared.css');
   else if (p === '/workspace-theme.css') file = path.join(APP_DIR, 'workspace-theme.css');
   else if (p === '/land.css') file = path.join(APP_DIR, 'land.css');
   else if (p === '/radar.css') file = path.join(APP_DIR, 'radar.css');
   else if (p === '/tracker.css') file = path.join(APP_DIR, 'tracker.css');
   else if (p === '/stock.css') file = path.join(APP_DIR, 'stock.css');
-  else if (p === '/scenario-research.css') file = path.join(APP_DIR, 'scenario-research.css');
   else if (p === '/tracker.js') file = path.join(APP_DIR, 'tracker.js');
   else if (p === '/sortable-list.js') file = path.join(APP_DIR, 'sortable-list.js');
   else if (p === '/dashboard-shared.js') file = path.join(APP_DIR, 'dashboard-shared.js');
-  else if (p === '/data-health-ui.js') file = path.join(APP_DIR, 'data-health-ui.js');
-  else if (p === '/notification-center.js') file = path.join(APP_DIR, 'notification-center.js');
   else if (p === '/radar.js') file = path.join(APP_DIR, 'radar.js');
   // Radar V2 的浏览器辅助模块统一以 radar-*.mjs 命名；用受限模式提供，
   // 避免新增 import 后漏登记白名单，导致整个 ES 模块图因 404 而无法启动。
   else if (/^\/radar-[a-z0-9-]+\.mjs$/i.test(p)) file = path.join(APP_DIR, p.slice(1));
   else if (p === '/control.js') file = path.join(APP_DIR, 'control.js');
   else if (p === '/stock.js') file = path.join(APP_DIR, 'stock.js');
-  else if (p === '/scenario-research.js') file = path.join(APP_DIR, 'scenario-research.js');
-  else if (p === '/stock-earnings-patch.js') file = path.join(APP_DIR, 'stock-earnings-patch.js');
   else if (p === '/action-taxonomy.cjs') file = path.join(APP_DIR, 'action-taxonomy.cjs');
   else if (p === '/market-thresholds.cjs') file = path.join(APP_DIR, 'market-thresholds.cjs');
+  else if (p === '/favicon.ico') file = path.join(APP_DIR, 'assets', 'favicon.svg');
   else if (p.startsWith('/vendor/')) file = path.join(APP_DIR, p);
   else if (p.startsWith('/assets/')) file = path.join(APP_DIR, p); // 静态资源（落地页主视觉等）
 
@@ -1541,12 +1263,6 @@ const server = http.createServer(async (req, res) => {
     };
     return res.end(JSON.stringify(payload));
   }
-  if (p === '/control/token-usage' && req.method === 'GET') {
-    const hours = Math.max(1, Math.min(720, parseInt(u.searchParams.get('hours') || '24', 10) || 24));
-    const groupBy = u.searchParams.get('groupBy') === 'provider' ? 'provider' : 'feature';
-    res.writeHead(200, { 'Content-Type':'application/json; charset=utf-8' });
-    return res.end(JSON.stringify({ ok: true, ...getLLMTokenUsage({ hours, groupBy }) }));
-  }
 
   // News acquisition is deliberately cache-first: these endpoints never trigger
   // a market-wide fetch during page rendering. Manual refresh is for diagnostics.
@@ -1567,127 +1283,11 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(result.ok ? 200 : 503, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify(result));
   }
-  // D6: LLM 新闻解读端点
-  if (p === '/news/llm-status' && req.method === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(getLLMNewsStatus()));
-  }
-  if (p === '/news/interpretations' && req.method === 'GET') {
-    const market = u.searchParams.get('market');
-    const symbol = u.searchParams.get('symbol');
-    const limit = u.searchParams.get('limit');
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify({ ok: true, interpretations: getNewsInterpretations({ market, symbol, limit }) }));
-  }
-  if (p === '/news/interpret' && req.method === 'POST') {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    let parsed = null;
-    try { parsed = JSON.parse(body || '{}'); } catch { parsed = {}; }
-    // 接收 articles 数组，或 { market, symbol, limit } 自动从 news_articles 取
-    let articles = Array.isArray(parsed.articles) ? parsed.articles : null;
-    if (!articles && parsed.symbol) {
-      articles = getNewsArticles({ market: parsed.market, symbol: parsed.symbol, limit: parsed.limit || 5 });
-    }
-    if (!articles || !articles.length) {
-      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: false, error: 'articles required (or {market,symbol,limit} for auto-fetch)' }));
-    }
-    const result = await interpretNews(articles, { forceRefresh: !!parsed.forceRefresh });
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(result));
-  }
-  if (p === '/news/interpretations/refresh' && req.method === 'POST') {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    let parsed = null;
-    try { parsed = JSON.parse(body || '{}'); } catch { parsed = {}; }
-    if (!parsed.symbol) {
-      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: false, error: 'symbol required' }));
-    }
-    const result = refreshNewsInterpretations({ market: parsed.market, symbol: parsed.symbol });
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(result));
-  }
-  if (p === '/news/interpretations/prune' && req.method === 'POST') {
-    const result = pruneLLMNewsCache();
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify({ ...result, companyProfilesDeleted: pruneCompanyProfileCache().deleted }));
-  }
   // 分组列表：仅来自 watchlist.group_key（用户手动配置，唯一来源）
   if (p === '/stock/groups' && req.method === 'GET') {
     const groups = getAllGroups();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify({ ok: true, groups }));
-  }
-  // P4-A: 分组新闻风险层（基于已有 LLM 解读聚合，不调用新 LLM，不进评分）
-  if (p === '/news/group-risk' && req.method === 'GET') {
-    const market = u.searchParams.get('market');
-    const symbol = u.searchParams.get('symbol');
-    if (!symbol) {
-      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: false, error: 'symbol required' }));
-    }
-    const groupKey = u.searchParams.get('group_key') || u.searchParams.get('groupKey') || '';
-    const peers = String(u.searchParams.get('peers') || '').split(',').map(value => value.trim()).filter(Boolean);
-    const result = getGroupNewsRisk({ market, symbol, groupKey, peerSymbols:peers });
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(result));
-  }
-  // 分组覆盖补齐：仅解读已归档新闻，不抓取市场全量新闻，不写技术评分或交易动作。
-  // v4 升级后 v3 解读不命中缓存，会自动用 v4 prompt 重新解读。
-  if (p === '/stock/group-news/refresh' && req.method === 'POST') {
-    let body = {}; try { body = JSON.parse(await readBody(req) || '{}'); } catch {}
-    const market = String(body.market || '').trim().toUpperCase();
-    const symbol = String(body.symbol || '').trim().toUpperCase();
-    const subject = getWatchlist().find(item => item.symbol === symbol && item.market === market);
-    const group = String(subject?.group_key || '').trim();
-    if (!subject || !group) {
-      res.writeHead(400, { 'Content-Type':'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok:false, error:'watchlist symbol with group_key required' }));
-    }
-    const peers = getWatchlist().filter(item => item.market === market && String(item.group_key || '').trim().toLowerCase() === group.toLowerCase()).slice(0, 15);
-    const taskKey = `stock:group-news:${market}:${group}`;
-    void enqueueAnalyticsTask(taskKey, async () => {
-      const articles = peers.flatMap(item => getNewsArticles({ market, symbol:item.symbol, limit:5 }));
-      const result = await interpretNews(articles, { maxArticles: Math.min(30, Math.max(5, peers.length * 5)), timeBudgetMs:180_000 });
-      return { market, group, peers:peers.map(item => item.symbol), interpreted:result.processed || 0, deferred:result.deferred || 0 };
-    }, { priority:'normal', dedupeKey:taskKey }).catch(error => console.error('[group-news] refresh failed:', error?.message || error));
-    res.writeHead(202, { 'Content-Type':'application/json; charset=utf-8' });
-    return res.end(JSON.stringify({ ok:true, accepted:true, taskKey, market, group, peers:peers.map(item => item.symbol), peerCount:peers.length }));
-  }
-  // P4-B: 公告 LLM 抽取（针对官方公告源 sec_edgar/hkex/cninfo，抽取交易要素）
-  if (p === '/news/announcements/extractions' && req.method === 'GET') {
-    const market = u.searchParams.get('market');
-    const symbol = u.searchParams.get('symbol');
-    const limit = u.searchParams.get('limit');
-    if (!symbol) {
-      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: false, error: 'symbol required' }));
-    }
-    const extractions = getAnnouncementExtractions({ market, symbol, limit });
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify({ ok: true, extractions }));
-  }
-  if (p === '/news/announcements/extract' && req.method === 'POST') {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    let parsed = null;
-    try { parsed = JSON.parse(body || '{}'); } catch { parsed = {}; }
-    let articles = Array.isArray(parsed.articles) ? parsed.articles : null;
-    if (!articles && parsed.symbol) {
-      // 只取官方公告源的 articles，includePayload=true 让 LLM 能访问 SEC summary 等字段
-      const all = getNewsArticles({ market: parsed.market, symbol: parsed.symbol, limit: parsed.limit || 20, includePayload: true });
-      articles = all.filter(a => ['sec_edgar_rss', 'hkex_latest', 'cninfo_announcements'].includes(a.source));
-    }
-    if (!articles || !articles.length) {
-      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: false, error: 'no official announcement articles found' }));
-    }
-    const result = await extractAnnouncements(articles, { forceRefresh: !!parsed.forceRefresh });
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(result));
   }
 
   // ===== 机会雷达 V2 HTTP 路由（唯一的雷达运行时）=====
@@ -1933,6 +1533,9 @@ const server = http.createServer(async (req, res) => {
           new Promise(resolve => setTimeout(() => resolve(null), 2200)),
         ]);
       } catch { liveQuote = null; }
+      if (liveQuote && !Number.isFinite(liveQuote.quoteTs)) {
+        liveQuote = { ...liveQuote, quoteTs: Date.now() };
+      }
       const fundamentalPositive = Array.isArray(result.data.groups) && result.data.groups.some(
         g => g.channel === 'fundamental' && g.dossiers?.[0]?.dossier?.direction === 'positive',
       );
@@ -1967,10 +1570,23 @@ const server = http.createServer(async (req, res) => {
         new Promise(resolve => setTimeout(() => resolve(null), 2500)),
       ]);
     } catch { liveQuote = null; }
-    const plan = buildRadarTradePlan(getRadarDb(), {
+    if (liveQuote && !Number.isFinite(liveQuote.quoteTs)) {
+      liveQuote = { ...liveQuote, quoteTs: Date.now() };
+    }
+    const rdb = getRadarDb();
+    const auditRow = rdb.prepare('SELECT asset_category FROM radar_v2_asset_audit WHERE market=? AND symbol=?').get(market, symbol);
+    const univRow = rdb.prepare('SELECT name FROM radar_universe_members WHERE market=? AND symbol=?').get(market, symbol);
+    const fundRow = rdb.prepare(`
+      SELECT 1 FROM radar_v2_dossiers
+      WHERE market=? AND symbol=? AND channel='fundamental' AND direction='positive' AND status IN ('active','confirmed')
+      LIMIT 1
+    `).get(market, symbol);
+    const plan = buildRadarTradePlan(rdb, {
       market,
       symbol,
-      name: liveQuote?.name || '',
+      name: liveQuote?.name || univRow?.name || '',
+      assetCategory: auditRow?.asset_category || null,
+      bonusMultiplier: fundRow ? 1.25 : 1.0,
       liveQuote,
     });
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -2001,24 +1617,47 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // v2 批量 sparkline（POST，body 为 { keys: [{market, symbol}], days: 30 }）
-  if (p === '/radar/sparklines' && req.method === 'POST') {
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
-    req.on('end', () => {
-      try {
-        const parsed = JSON.parse(body || '{}');
-        const keys = Array.isArray(parsed.keys) ? parsed.keys : [];
-        const days = Number(parsed.days) || 30;
-        const result = listRadarSparklines(keys, days);
-        res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify(result));
-      } catch (e) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, data: null, error: String(e && e.message || e) }));
-      }
+  // === Quant 多因子低频策略接口 ===
+  if (p === '/quant/mf-summary' && req.method === 'GET') {
+    const summary = getQuantMfSummary(getRadarDb());
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify(summary));
+  }
+  if (p === '/quant/mf-run' && req.method === 'POST') {
+    const body = await readBody(req);
+    let parsed = {};
+    try { parsed = JSON.parse(body || '{}'); } catch {}
+    const markets = Array.isArray(parsed.markets) && parsed.markets.length ? parsed.markets : ['US', 'HK'];
+    const syncBars = parsed.syncBars !== false;
+    const syncMacro = parsed.syncMacro !== false;
+    const syncSec = parsed.syncSec === true;
+    const forceRebalance = parsed.forceRebalance === true;
+    enqueueAnalyticsTask('quant:manual-run', async () => {
+      await runQuantMfPipeline({
+        db: getRadarDb(),
+        markets,
+        syncBars,
+        syncMacro,
+        syncSec,
+        forceRebalance,
+      });
+    }, { priority: 'normal', dedupeKey: 'quant:manual-run' }).catch(e => {
+      console.error('[quant_mf] 手动触发失败:', e?.message || e);
     });
-    return;
+    res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' });
+    return res.end(JSON.stringify({ ok: true, queued: true, markets }));
+  }
+  if (p === '/quant/mf-ingest' && req.method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const parsed = JSON.parse(body || '{}');
+      const result = ingestQuantMfPayload(getRadarDb(), parsed, { force: parsed.force === true });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify(result));
+    } catch (e) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: e?.message || String(e) }));
+    }
   }
 
   // V2-owned context APIs（前端只调用此命名空间）
@@ -2030,37 +1669,6 @@ const server = http.createServer(async (req, res) => {
     const result = getRadarKline(market, symbol, days);
     res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify(result));
-  }
-
-  // 公司简介（包装 getCompanyProfile，加 V2 as-of 元信息）
-  if (p === '/radar/company-profile' && req.method === 'GET') {
-    const market = u.searchParams.get('market');
-    const symbol = u.searchParams.get('symbol');
-    const profile = getCompanyProfile({ market, symbol });
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify({
-      ok: true,
-      profile,
-      as_of: Date.now(),
-      source: 'llm_company_profile',
-    }));
-  }
-  // 手动触发 LLM 生成公司简介（V2 专属端点，复用 generateCompanyProfile 底层函数）
-  // POST /radar/company-profile?market=&symbol=&forceRefresh=1
-  //   - 服务端从 radar_universe_members 解析 canonical 公司名（generateCompanyProfile 强制要求 companyName）
-  //   - forceRefresh=1 时绕过缓存重新生成；前端"重新生成"按钮必须显式传此参数
-  //   - 处理逻辑提取为 handleCompanyProfilePost（模块顶层导出），供 HTTP 路由回归测试
-  if (p === '/radar/company-profile' && req.method === 'POST') {
-    const market = (u.searchParams.get('market') || '').toUpperCase();
-    const symbol = (u.searchParams.get('symbol') || '').toUpperCase();
-    const forceRefresh = u.searchParams.get('forceRefresh') === '1';
-    const { status, body } = await handleCompanyProfilePost({ market, symbol, forceRefresh, generateFn: generateCompanyProfile });
-    const headers = { 'Content-Type': 'application/json; charset=utf-8' };
-    if (body?.retryable && Number(body?.retry_after_seconds) > 0) {
-      headers['Retry-After'] = String(Math.floor(Number(body.retry_after_seconds)));
-    }
-    res.writeHead(status, headers);
-    return res.end(JSON.stringify(body));
   }
 
   // 财务数据：只读 Radar V2 自有事实表；页面加载绝不触发网络抓取。
@@ -2081,85 +1689,7 @@ const server = http.createServer(async (req, res) => {
     }));
   }
 
-  // v2 评估审计查询
-  if (p === '/radar/dossier-evaluations' && req.method === 'GET') {
-    const id = Number(u.searchParams.get('id'));
-    const result = listRadarEvaluations(id);
-    res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(result));
-  }
-
-  // ===== v2 反馈调权（阶段 3）=====
-  // 状态查询：GET /radar/feedback/status?market=US
-  // 触发生成 shadow：POST /radar/feedback/trigger?market=US
-  // 应用 shadow：POST /radar/feedback/apply?market=US（已禁用，见下方说明）
-  // 回滚到 default：POST /radar/feedback/rollback?market=US
-  if (p === '/radar/feedback/status' && req.method === 'GET') {
-    const market = u.searchParams.get('market') || undefined;
-    try {
-      const result = getRadarFeedbackStatus(market);
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify(result));
-    } catch (e) {
-      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: false, error: e?.message || String(e) }));
-    }
-  }
-  if (p === '/radar/feedback/trigger' && req.method === 'POST') {
-    const market = (u.searchParams.get('market') || 'US').toUpperCase();
-    try {
-      const result = tryRadarGenerateShadow(market);
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify(result));
-    } catch (e) {
-      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: false, error: e?.message || String(e) }));
-    }
-  }
-  if (p === '/radar/feedback/apply' && req.method === 'POST') {
-    // 审计修正：shadow 生成已在 tryGenerateShadow 内置时间切分样本外验证门槛
-    // （train 70% 推导权重 + validation 30% 样本外改善 > 0 才生成 shadow）。
-    // apply 路由仍维持禁用：生产 outcome 样本不足（<50 不生成 shadow），
-    // 且时间外改善只证明"不劣于"，启用 apply 需人工确认后再放开。
-    res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify({
-      ok: false,
-      error: 'feedback/apply 已禁用：shadow 生成已内置时间切分样本外验证门槛，但 apply 启用需人工确认（当前 outcome 样本仍在积累）。请使用 GET /radar/feedback/status 查看研究报告。',
-    }));
-  }
-  if (p === '/radar/feedback/rollback' && req.method === 'POST') {
-    const market = (u.searchParams.get('market') || 'US').toUpperCase();
-    try {
-      const result = rollbackRadarToDefault(market);
-      if(result.ok)invalidateRadarQueries();
-      res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify(result));
-    } catch (e) {
-      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: false, error: e?.message || String(e) }));
-    }
-  }
-
   // ===== 股票监控看板（本地引擎 + 本服务自管端点）=====
-  // 期权异动路由（/stock/options-flow、/stock/options-scan、/tracker/options-scan）已拆到 ./options_engine.mjs
-  if (registerOptionsRoutes(req, res, p, u)) return;
-
-  // 空头情绪：全部自选股摘要（主列表「空头」列；仅 US/HK 有免费源）
-  // 纯缓存响应——不在此处发起网络请求，避免阻塞事件循环。
-  // 实际抓取由后台 backgroundShortScan() 定时完成，写入 shortCache。
-  if (p === '/stock/short-scan') {
-    const out = {};
-    for (const w of getWatchlist()) {
-      const mkt = (w.market || 'US').toUpperCase();
-      const key = w.symbol.toUpperCase();
-      if (mkt !== 'US' && mkt !== 'HK') { out[w.symbol] = { unsupported: true, market: mkt }; continue; }
-      const c = shortCache.get(key);
-      out[w.symbol] = c ? c.value : { market: mkt, pending: true };
-    }
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(out));
-  }
-
   // 财报日历：查询单支股票的下一次财报日期（详情页用）
   if (p === '/stock/earnings-next') {
     const sym = (u.searchParams.get('symbol') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -2186,34 +1716,6 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ policy: getEarningsPolicy(), markets: getEarningsCalendarStatus() }));
   }
 
-  // 宏观日历：查询未来 N 天内的重要宏观经济事件（FOMC/CPI/非农等）
-  if (p === '/stock/economic-calendar') {
-    const days = Math.max(1, Math.min(90, Number(u.searchParams.get('days')) || 14));
-    const rows = getUpcomingEconomicEvents(days);
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(rows));
-  }
-
-  // 宏观静默期判定：高重要度事件 24h 内触发 blackout（信号算法与前端共用）
-  if (p === '/stock/macro-blackout') {
-    const status = getMacroBlackoutStatus();
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(status));
-  }
-
-  // 宏观日历：手动刷新（控制中心用）
-  if (p === '/stock/economic-calendar/refresh' && req.method === 'POST') {
-    try {
-      const task = enqueueMaintenanceTask('economic-calendar:manual-refresh', () => refreshEconomicCalendar(), { priority: 'low', dedupeKey: 'economic-calendar:refresh' });
-      void task.catch(e => console.log('[econ-cal] manual refresh failed: ' + e.message));
-      res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: true, status: 'queued' }));
-    } catch (e) {
-      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ ok: false, error: e.message }));
-    }
-  }
-
   // 顶部大盘指数条：跨看板共享，跟随股票看板刷新频率
   // 端点缓存 5s，避免多看板同时请求时重复抓取；mini 走势在模块内 1h 缓存
   if (p === '/market/index-bar') {
@@ -2235,57 +1737,11 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 空头情绪：单标的详情（详情页区块；强制刷新取实时）
-  if (p === '/stock/short-detail') {
-    const sym = (u.searchParams.get('symbol') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (!sym) { res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'need symbol' })); }
-    const w = getWatchlist().find(x => x.symbol === sym);
-    const mkt = w ? (w.market || 'US').toUpperCase() : 'US';
-    // 用缓存而非 force=true：空头数据为日频指标，无需每次点击强制刷新；
-    // force=true 会触发同步 execSync(Yahoo/ETNET) 抓取，冻结 Node 事件循环，导致详情面板卡顿数十秒。
-    const v = getShortDataFast(sym, mkt);
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(v));
-  }
-
   // 信号提醒路由集中分发到 ./alert_engine.mjs（/alerts/integration、/stock/alert-settings、/stock/alerts、/tracker/alerts）
   if (await registerAlertRoutes(req, res, p, u, readBody)) return;
 
   // MCP 只读接口（Streamable HTTP）：让 AI agent 读取看板数据。仅暴露查询类工具。
   if (await registerMcpRoutes(req, res, p, u, readBody, mcpDeps)) return;
-
-  if (p === '/personal/overview' && req.method === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(getPersonalOverview()));
-  }
-  if (p === '/personal/trades' && req.method === 'GET') {
-    const symbol = u.searchParams.get('symbol');
-    const limit = Math.min(2000, Math.max(1, parseInt(u.searchParams.get('limit') || '500', 10)));
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(getPersonalTrades(symbol, limit)));
-  }
-  if (p === '/personal/review' && req.method === 'GET') {
-    const symbol = u.searchParams.get('symbol');
-    if (!symbol) { res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'need symbol' })); }
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(getPersonalReview(symbol)));
-  }
-  if (p === '/personal/calibration' && req.method === 'GET') {
-    const symbol = u.searchParams.get('symbol');
-    if (!symbol) { res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: 'need symbol' })); }
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    return res.end(JSON.stringify(getPersonalCalibration(symbol) || { symbol: String(symbol).padStart(5, '0'), status: 'none' }));
-  }
-  if (p === '/personal/rebuild' && req.method === 'POST') {
-    try {
-      const out = rebuildPersonalData(getHistoricalAnalysisForDate, SIGNAL_ENGINE_VERSION);
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify(out));
-    } catch (e) {
-      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify({ error: e.message }));
-    }
-  }
 
   if (p === '/market/status' && req.method === 'GET') {
     res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
@@ -2350,6 +1806,47 @@ const server = http.createServer(async (req, res) => {
   if (p === '/tracker/nav-audit' && req.method === 'GET') {
     const pid=Number(u.searchParams.get('pair')||u.searchParams.get('pair_id'));res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});return res.end(JSON.stringify(getTrackerNavAudit(pid)));
   }
+  if (p === '/tracker/calibration' && req.method === 'GET') {
+    const pid = Number(u.searchParams.get('pair') || u.searchParams.get('pair_id'));
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    if (pid > 0) return res.end(JSON.stringify(getTrackerCalibrationStatus(pid)));
+    const rows = trackerPairs.filter(x => x.active !== 0).map(x => getTrackerCalibrationStatus(x.id));
+    return res.end(JSON.stringify(rows));
+  }
+  if (p === '/tracker/calibration' && req.method === 'POST') {
+    const bodyStr = await readBody(req);
+    let b; try { b = JSON.parse(bodyStr || '{}'); } catch { b = {}; }
+    if (b.action === 'manual_nav') {
+      const out = calibrateTrackerManualNav({
+        pairId: b.pair_id,
+        date: b.date,
+        nav: b.nav,
+        premium: b.premium,
+      });
+      if (!out.ok) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        return res.end(JSON.stringify(out));
+      }
+      await refreshTracker();
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify(out));
+    }
+    try {
+      const pid = Number(b.pair_id) > 0 ? Number(b.pair_id) : null;
+      const days = Number(b.days) > 0 ? Number(b.days) : 0;
+      const result = await runTrackerCalibration({ pairId: pid, days, syncFxFn: backfillKnownTrackerFx });
+      await refreshTracker();
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({
+        ok: true,
+        result,
+        status: pid ? getTrackerCalibrationStatus(pid) : result.statuses,
+      }));
+    } catch (e) {
+      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ ok: false, error: e.message }));
+    }
+  }
   // 溢价率历史分布：从 tracker_signal_audit 拉取历史 premium 样本，返回分位数 + 直方图
   // 用于判断"当前溢价率在历史上算不算极端"——支持买点决策
   if (p === '/tracker/premium-distribution' && req.method === 'GET') {
@@ -2367,131 +1864,8 @@ const server = http.createServer(async (req, res) => {
   }
 
   // === 情绪交叉验证 ===
-  // 合成期权异动 + 空头情绪 + 信号方向，判断情绪与信号是否一致
-  if (p === '/stock/sentiment-summary' && req.method === 'GET') {
-    try {
-      const symbol=String(u.searchParams.get('symbol')||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
-      if(!symbol){res.writeHead(400,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify({error:'need symbol'}));return;}
-      // 优先使用 query 参数中的 market（雷达候选可能不在 watchlist 中），fallback 到 watchlist 推断
-      const marketParam=String(u.searchParams.get('market')||'').toUpperCase();
-      const w=getWatchlist().find(x=>x.symbol===symbol);
-      const mkt=marketParam||(w&&w.market)||'US';
-
-      // 1. 期权情绪
-      let optionSentiment=null;
-      if(mkt==='US'){
-        const opt=getOptionsFlowFast(symbol);
-        if(opt&&!opt.error&&!opt.pending){
-          optionSentiment=opt.sentiment||null;
-        }
-      }
-
-      // 2. 空头情绪
-      let shortSentiment=null;
-      if(mkt==='US'||mkt==='HK'){
-        const sh=getShortDataFast(symbol,mkt);
-        if(sh&&!sh.error&&!sh.pending&&!sh.unsupported){
-          if(mkt==='US'){
-            const pct=sh.shortPercentOfFloat!=null?sh.shortPercentOfFloat*100:null;
-            const ratio=sh.shortRatio;
-            shortSentiment={
-              market:'US',
-              shortPercent: pct,
-              shortRatio: ratio,
-              highShort: pct!=null&&pct>=15,
-              elevated: pct!=null&&pct>=10&&pct<15,
-              normal: pct!=null&&pct<10
-            };
-          }else if(mkt==='HK'){
-            const pct=sh.shortPctTurnover;
-            shortSentiment={
-              market:'HK',
-              shortPctTurnover: pct,
-              elevated: pct!=null&&pct>=15
-            };
-          }
-        }
-      }
-
-      // 3. 信号方向（从 stock_engine 获取最新分析）
-      const allAnalysis=getLatestAnalysis();
-      const analysis=allAnalysis[symbol]||null;
-      const swing=analysis&&analysis.swingDecision||null;
-      const executionAction=swing&&swing.executionAction||null;
-      const opportunityStage=swing&&swing.opportunityStage||null;
-
-      const isLongSignal=['OPEN','ADD'].includes(executionAction);
-      const isShortSignal=['REDUCE','CLOSE'].includes(executionAction)||opportunityStage==='RISK_OFF';
-      const isNeutralSignal=!isLongSignal&&!isShortSignal;
-
-      // 4. 合成判断
-      let optionVsSignal='neutral';
-      let shortVsSignal='neutral';
-      let overall='neutral';
-      let label='情绪面数据不足';
-      const warnings=[];
-
-      if(optionSentiment&&optionSentiment.score!=null){
-        const optBullish=optionSentiment.score>0.12;
-        const optBearish=optionSentiment.score<-0.12;
-        if(isLongSignal&&optBearish){optionVsSignal='divergence';warnings.push('期权 Put 占优，与看多信号背离');}
-        else if(isShortSignal&&optBullish){optionVsSignal='divergence';warnings.push('期权 Call 占优，与看空信号背离');}
-        else if((isLongSignal&&optBullish)||(isShortSignal&&optBearish)){optionVsSignal='confirming';}
-        else{optionVsSignal='neutral';}
-      }
-
-      if(shortSentiment){
-        if(mkt==='US'&&shortSentiment.highShort){
-          if(isLongSignal){shortVsSignal='divergence';warnings.push('高空头持仓（>15%），若逼空可利好但短期风险高');}
-          else if(isShortSignal){shortVsSignal='confirming';}
-          else{shortVsSignal='caution';warnings.push('高空头持仓，警惕逼空行情');}
-        }else if(mkt==='US'&&shortSentiment.elevated){
-          shortVsSignal='caution';
-        }else if(mkt==='HK'&&shortSentiment.elevated){
-          if(isLongSignal){shortVsSignal='caution';warnings.push('港股空头成交占比偏高');}
-        }
-      }
-
-      // 综合判断
-      const hasDivergence=optionVsSignal==='divergence'||shortVsSignal==='divergence';
-      const hasConfirm=(optionVsSignal==='confirming'||shortVsSignal==='confirming');
-      const hasCaution=warnings.length>0&&!hasDivergence;
-      if(hasDivergence){overall='divergence';label='情绪与信号背离';}
-      else if(hasConfirm&&!hasCaution){overall='confirming';label='情绪支撑信号';}
-      else if(hasCaution){overall='caution';label='情绪面需关注';}
-      else if(optionSentiment||shortSentiment){overall='neutral';label='情绪面中性';}
-
-      res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});
-      res.end(JSON.stringify({
-        symbol, market:mkt, signalAction:executionAction, signalState:opportunityStage,
-        isLongSignal, isShortSignal,
-        option: optionSentiment ? {
-          score: optionSentiment.score, bias: optionSentiment.bias, label: optionSentiment.label,
-          bullPremium: optionSentiment.bullPremium, bearPremium: optionSentiment.bearPremium
-        } : null,
-        short: shortSentiment,
-        optionVsSignal, shortVsSignal,
-        overall, label, warnings,
-        summary: warnings.length ? warnings.join('；') : label
-      }));
-    } catch(e) {
-      res.writeHead(500,{'Content-Type':'application/json; charset=utf-8'});
-      res.end(JSON.stringify({error:e.message}));
-    }
-    return;
-  }
-
   // 其余 /stock* 全部交由本地引擎模块处理（watchlist/positions 走 SQLite，snapshot/analysis/extended/k线 走腾讯/雅虎，不再依赖 3456）
   if (p.startsWith('/stock')) return stockHandler(req, res);
-
-  // /research/* 是唯一保留的 Shadow/research API 命名空间。/lab 页面已退役，
-  // /lab/* 也不再保留兼容别名，避免“路由永久删除”只停留在 UI 层。
-  if (p.startsWith('/research/') && req.method !== 'GET' && req.method !== 'OPTIONS') {
-    res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8', 'Allow': 'GET' });
-    res.end(JSON.stringify({ ok: false, error: '/research/* endpoints are read-only' }));
-    return;
-  }
-  if (p.startsWith('/research/')) return stockHandler(req, res);
 
   // ===== 2x ETF 追踪看板（自建数据层）=====
   // 持仓写入口已收敛到股票监控看板（/stock 事件体系）；
@@ -2590,7 +1964,7 @@ server.listen(FRONT_PORT, FRONT_HOST, () => {
   const v2DossierEnabled = String(process.env.RADAR_DOSSIER_ENABLED || process.env.RADAR_ENABLED || '').trim() === '1';
 
   // === 自动资产审计（轻操作：规则分类 provisional，无任何开关依赖） ===
-  // 审计修正：资产分类不能挂在扫描调度开关下（部署环境 生产 scanner 默认关闭，
+  // 审计修正：资产分类不能挂在扫描调度开关下（生产环境 scanner 默认关闭，
   // 挂 scheduleRadar 会导致审计永不执行）。幂等 + 分批让出，首轮延迟 120s。
   startAutoAssetAuditLoop();
 
@@ -2674,7 +2048,7 @@ server.listen(FRONT_PORT, FRONT_HOST, () => {
     console.log('[radar_v2] scanner 调度已启动（RADAR_SCANNER_ENABLED=1；持久化 job + 串行调度 + cursor 续跑）');
     // screener 启动回补：重启/宕机期间漏掉的日扫 run（change_key 日期幂等，重放安全）
     setTimeout(() => {
-      backfillScreenerForRecentRuns({ markets: ['US', 'HK', 'CN'].filter(isScreenerEnabledForMarket) })
+      backfillScreenerForRecentRuns({ markets: ['US', 'HK'].filter(isScreenerEnabledForMarket) })
         .then(rs => { const created = rs.reduce((a, r) => a + (r.created || 0), 0); if (created > 0) console.log(`[radar_screener] 启动回补注入 ${created} 条`); })
         .catch(e => console.log('[radar_screener] 启动回补异常: ' + e.message));
     }, 90_000);
@@ -2689,7 +2063,7 @@ server.listen(FRONT_PORT, FRONT_HOST, () => {
     // 首次延迟 10 分钟（避开启动峰值），之后每小时一次。
     // 只在三市场各跑一次，lookbackDays=7 覆盖近期事件 + 晚到事件（双窗口扫描）。
     const runDossierProducer = () => {
-      for (const market of ['US', 'HK', 'CN']) {
+      for (const market of ['US', 'HK']) {
         try {
           // P0: 先生产 event_facts（news_articles → radar_v2_event_facts），再生产 dossier。
           // 写入 V2 专属的 radar_v2_event_facts，保证 V2 dossier producer（fetchOfficialEvents）
@@ -2732,36 +2106,10 @@ server.listen(FRONT_PORT, FRONT_HOST, () => {
     console.log('[radar_v2] dossier producer 调度未启动（默认关闭；设置 RADAR_DOSSIER_ENABLED=1 启用）');
   }
 
-  // === Thesis LLM 论点生成调度（阶段四：受 RADAR_THESIS_ENABLED 控制） ===
-  // 独立于 dossier producer，避免 LLM 调用阻塞 producer。
-  // 每小时一次，单批最多 20 个 dossier（控制 LLM 成本）。
-  // 受 RADAR_DOSSIER_ENABLED 限制（dossier 必须先启用，否则无 dossier 可处理）。
-  // L168 约束：LLM 只生成 thesis_json (bull_points/bear_points/missing_data) with source_ref，
-  //           不修改 score/tier/direction。
-  if (v2DossierEnabled && isThesisEnabled()) {
-    const runThesisProducer = () => {
-      const thesisKey = 'thesis:producer';
-      return enqueueBackgroundTask(thesisKey, () => produceThesesForDossiers({ limit: 20 }), {
-        priority: 'low',
-        dedupeKey: thesisKey,
-      }).then(result => {
-        if (result?.processed > 0) {
-          console.log(`[radar_thesis] thesis 生成: processed=${result.processed} generated=${result.generated} cached=${result.cached} failed=${result.failed} skipped=${result.skipped}`);
-        }
-      }).catch(e => console.log(`[radar_thesis] 调度异常: ${e.message}`));
-    };
-    // 首次延迟 15 分钟（避开 dossier producer 启动峰值，让 dossier 先积累）
-    setTimeout(runThesisProducer, 15 * 60 * 1000);
-    setInterval(runThesisProducer, 60 * 60 * 1000);
-    console.log('[radar_thesis] thesis 调度已启动（RADAR_THESIS_ENABLED=1；每小时；limit 20/批）');
-  } else {
-    console.log('[radar_thesis] thesis 调度未启动（默认关闭；设置 RADAR_THESIS_ENABLED=1 启用）');
-  }
-
   // === 趋势 Shadow 调度（轻操作：状态机回放，独立于 scanner/dossier） ===
-  // 步骤 6: RADAR_TREND_ENABLED 控制（默认关闭；US/HK/CN 白名单）
+  // 步骤 6: RADAR_TREND_ENABLED 控制（默认关闭；US/HK 白名单）
   // P0: 启动恢复 + 5 分钟定时 reconcile 走同一后台队列，避免重叠执行
-  const v2TrendEnabledMarkets = ['US', 'HK', 'CN'].filter(m => isTrendEnabledForMarket(m));
+  const v2TrendEnabledMarkets = ['US', 'HK'].filter(m => isTrendEnabledForMarket(m));
   if (v2TrendEnabledMarkets.length > 0) {
     const enabledMarkets = v2TrendEnabledMarkets;
     const runTrendReconcile = () => {
@@ -2784,7 +2132,7 @@ server.listen(FRONT_PORT, FRONT_HOST, () => {
   // 步骤 7: RADAR_FUNDAMENTAL_ENABLED 控制（默认关闭；US/HK/CN 白名单）
   // 与 trend/event 通道独立，不参与评分/交易动作（docs 明确契约）。
   // 财报按季度发布，低频操作：每 6 小时一次 produce，避开高频调度。
-  const v2FundamentalEnabledMarkets = ['US', 'HK', 'CN'].filter(m => isFundamentalEnabledForMarket(m));
+  const v2FundamentalEnabledMarkets = ['US', 'HK'].filter(m => isFundamentalEnabledForMarket(m));
   if (v2FundamentalEnabledMarkets.length > 0) {
     const runFundamentalProduce = () => {
       const taskKey = `fundamental:produce:${v2FundamentalEnabledMarkets.join(',')}`;
@@ -2840,7 +2188,7 @@ server.listen(FRONT_PORT, FRONT_HOST, () => {
         //     恰好在到期日才满足确认条件的 dossier，导致漏判。
         // markets=null：不按 trend 启用市场过滤，覆盖所有有可评估 dossier 的市场
         try {
-          const evalResult = processDossierEvaluations({ limit: 50, markets: null });
+          const evalResult = processDossierEvaluations({ limit: 50, markets: ['US', 'HK'] });
           if (evalResult.evaluated > 0 || evalResult.errors > 0) {
             const samples = evalResult.errorSamples?.length ? ` errorSamples=${JSON.stringify(evalResult.errorSamples)}` : '';
             console.log(`[radar_v2] 条件评估: ${evalResult.evaluated}/${evalResult.total} evaluated, confirmed=${evalResult.confirmed}, invalidated=${evalResult.invalidated}, pending=${evalResult.pending}, errors=${evalResult.errors}${samples}`);
@@ -2851,7 +2199,7 @@ server.listen(FRONT_PORT, FRONT_HOST, () => {
         // 3. 到期复核：next_review_at 到期转 needs_review（不自动归档）
         // 此时仍为 active 的到期 dossier 才转 needs_review（已 confirmed/invalidated 的不受影响）
         try {
-          const reviewResult = processDueDossierReviews({ limit: 100, markets: null });
+          const reviewResult = processDueDossierReviews({ limit: 100, markets: ['US', 'HK'] });
           if (reviewResult.total > 0) {
             console.log(`[radar_v2] review 到期: ${reviewResult.updated}/${reviewResult.total} dossier 转 needs_review`);
           }
@@ -2868,11 +2216,6 @@ server.listen(FRONT_PORT, FRONT_HOST, () => {
   } else {
     console.log('[radar_v2] 评估调度未启动（默认关闭；设置 RADAR_DOSSIER_ENABLED=1 启用）');
   }
-  const scheduleSignalDrift = () => enqueueBackgroundTask('signal:weekly-drift', () => refreshSignalDriftReport(), { priority:'high', dedupeKey:'signal:weekly-drift' })
-    .then(report => console.log(`[signal-drift] ${report.status} as-of=${report.asOfDate || 'none'}`))
-    .catch(error => console.log('[signal-drift] '+error.message));
-  scheduleSignalDrift();
-  setInterval(scheduleSignalDrift, 24 * 60 * 60 * 1000);
   // 机会雷达候选池质量周报：内部幂等（radar_backtest_reports 按 week_end 去重），
   // 启动 2 分钟后首查 + 每 60 分钟检查一次（窗口：周一 19:00 后 ~ 周三内补跑）
   const scheduleRadarWeeklyReport = () => enqueueBackgroundTask('radar:weekly-quality', () => runWeeklyReportIfDue(), { priority: 'low', dedupeKey: 'radar:weekly-quality' })
@@ -2904,25 +2247,11 @@ server.listen(FRONT_PORT, FRONT_HOST, () => {
   setInterval(captureDiscoveries, 30 * 60000);
   // 财报日历：6 小时刷新一次（US Nasdaq API + HK HKEX + CN 巨潮）
   startEarningsCalendarScheduler({ runTask: enqueueMaintenanceTask });
-  // 宏观日历：6 小时刷新一次（Nasdaq Economic Calendar，90s 延迟启动与财报日历错峰）
-  startEconomicCalendarScheduler({ runTask: enqueueMaintenanceTask });
   // 官方 NAV：港交所披露易在每交易日收盘后披露 XLSX，21:30 / 23:30 / T+1 08:00（HKT）各抓一次
   startTrackerOfficialNavScheduler({ runTask: enqueueMaintenanceTask });
   // 汇率刷新：5 分钟一次（仓位计算用 CNY→USD/HKD/KRW 实时转换）
   refreshFxRates().then(() => console.log('[fx] 汇率首次刷新完成')).catch(e => console.log('[fx] 首次刷新失败: ' + e.message));
   setInterval(() => refreshFxRates().catch(e => console.log('[fx] 刷新失败: ' + e.message)), 5 * 60 * 1000);
-  // 期权异动：启动即扫描一次，之后每 3 分钟刷新
-  loadOptionsPersist();
-  loadShortPersist();
-  queueShortScan(); // 启动即扫描一次
-  setInterval(queueShortScan, 5 * 60 * 1000); // 每 5 分钟后台刷新
-  console.log('[short] 空头情绪后台扫描已启动（execAsync 非阻塞，5 分钟间隔）');
-  scheduleOptionsScan(true);
-  console.log('[options] 期权异动扫描已启动（CBOE 延迟期权链，开盘约60秒/休市约5分钟）');
-  // 股票报价历史：从磁盘恢复，定时刷盘（避免每次轮询都重写大文件）
-  loadQuotesHistory();
-  setInterval(saveQuotesHistory, 60000);
-  console.log('[quotes] 股票报价/信号/盘前盘后历史已启用落盘（quotes_history.json）');
   // 2x ETF 追踪看板：自建数据层（腾讯港股 ETF + 雅虎正股），不再依赖 3456
   loadTrackerStore();
   if (trackerPairs.length === 0) {
@@ -2952,6 +2281,7 @@ server.listen(FRONT_PORT, FRONT_HOST, () => {
   checkStockAlerts();
   setInterval(checkStockAlerts, 30000);
   console.log('[alert] 信号提醒引擎已启动（股票执行动作：OPEN·ADD·REDUCE·CLOSE）');
+  startQuantScheduler({ db: getRadarDb(), runTask: enqueueAnalyticsTask, pushFeishu });
   } else {
     console.log('[background] 后台自动任务已关闭（MARKET_DASHBOARD_BACKGROUND_ENABLED=0）');
   }
@@ -2959,8 +2289,6 @@ server.listen(FRONT_PORT, FRONT_HOST, () => {
 
 // 进程退出前尽量落盘，避免重启丢最近 60s 的报价历史
 function flushAll() {
-  try { saveQuotesHistory(); } catch {}
-  try { saveOptionsCache(); } catch {}
   // A3 saveAlertLog 已删除（空函数），alertLog 由 recordAlertAudit 持久化到 alert_audit 表
   try { saveAlertSettings(); } catch {}
   try { saveAlertState(); } catch {}

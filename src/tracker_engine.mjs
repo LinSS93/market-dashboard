@@ -22,6 +22,7 @@ import {
   invalidateActiveEtfPairCache,
 } from './stock_engine.mjs';
 import { resolveRegisteredTrackerProduct } from './tracker_product_registry.mjs';
+import { providerIsoDate } from './tracker_signal.mjs';
 
 // PRAGMA table_info + ALTER TABLE 之间存在 TOCTOU：两个进程同时加载模块时，
 // 各自都看到"列不存在"，后执行的 ALTER 会抛 duplicate column name 并让模块加载崩溃。
@@ -399,15 +400,74 @@ db.exec(`
     anchor_und REAL NOT NULL,
     anchor_fx REAL,
     anchor_etf_close REAL,
+    drift_pct REAL,
     source TEXT,
     updated_at INTEGER,
     PRIMARY KEY (pair_id, anchor_date)
   );
+  CREATE TABLE IF NOT EXISTS tracker_underlying_close (
+    market TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    date TEXT NOT NULL,
+    close REAL NOT NULL,
+    source TEXT,
+    updated_at INTEGER,
+    PRIMARY KEY (market, symbol, date)
+  );
+  CREATE TABLE IF NOT EXISTS tracker_nav_calibration (
+    pair_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    anchor_date TEXT NOT NULL,
+    official_nav REAL NOT NULL,
+    raw_est_nav REAL NOT NULL,
+    calibrated_est_nav REAL NOT NULL,
+    official_premium REAL,
+    raw_est_premium REAL,
+    calibrated_est_premium REAL,
+    nav_drift_pct REAL NOT NULL,
+    applied_drift_pct REAL NOT NULL,
+    raw_error_pp REAL NOT NULL,
+    calibrated_error_pp REAL NOT NULL,
+    und_close REAL,
+    prev_und_close REAL,
+    fx_close REAL,
+    prev_fx_close REAL,
+    updated_at INTEGER,
+    PRIMARY KEY (pair_id, date)
+  );
 `);
-const upsertNavAnchorStmt = db.prepare(`INSERT INTO tracker_nav_anchor(pair_id,anchor_date,anchor_nav,anchor_und,anchor_fx,anchor_etf_close,source,updated_at)
-  VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(pair_id,anchor_date) DO UPDATE SET
+ensureTableColumn('tracker_nav_anchor', 'drift_pct', 'REAL');
+const upsertNavAnchorStmt = db.prepare(`INSERT INTO tracker_nav_anchor(pair_id,anchor_date,anchor_nav,anchor_und,anchor_fx,anchor_etf_close,drift_pct,source,updated_at)
+  VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(pair_id,anchor_date) DO UPDATE SET
     anchor_nav=excluded.anchor_nav,anchor_und=excluded.anchor_und,anchor_fx=excluded.anchor_fx,
-    anchor_etf_close=excluded.anchor_etf_close,source=excluded.source,updated_at=excluded.updated_at`);
+    anchor_etf_close=excluded.anchor_etf_close,drift_pct=excluded.drift_pct,source=excluded.source,updated_at=excluded.updated_at`);
+
+const upsertUnderlyingCloseStmt = db.prepare(`INSERT INTO tracker_underlying_close(market,symbol,date,close,source,updated_at)
+  VALUES(?,?,?,?,?,?) ON CONFLICT(market,symbol,date) DO UPDATE SET
+    close=excluded.close,source=excluded.source,updated_at=excluded.updated_at
+  WHERE tracker_underlying_close.source <> 'yahoo_exchange_close' OR excluded.source = 'yahoo_exchange_close'`);
+
+function recordTrackerUnderlyingClose(market, symbol, date, close, source='live') {
+  const mkt = String(market || '').toUpperCase();
+  const sym = String(symbol || '').toUpperCase();
+  const d = String(date || '');
+  const c = Number(close);
+  if (!mkt || !sym || !/^\d{4}-\d{2}-\d{2}$/.test(d) || !(c > 0)) return false;
+  upsertUnderlyingCloseStmt.run(mkt, sym, d, c, String(source || 'live'), Date.now());
+  return true;
+}
+
+function importTrackerUnderlyingRows(market, symbol, rows=[], source='yahoo_exchange_close') {
+  const mkt = String(market || '').toUpperCase();
+  const sym = String(symbol || '').toUpperCase();
+  const valid = (Array.isArray(rows) ? rows : []).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(String(x?.date || '')) && Number(x?.close) > 0);
+  if (!mkt || !sym || !valid.length) return 0;
+  const now = Date.now();
+  db.transaction(list => {
+    for (const x of list) upsertUnderlyingCloseStmt.run(mkt, sym, String(x.date), Number(x.close), String(source || 'yahoo_exchange_close'), now);
+  })(valid);
+  return valid.length;
+}
 
 function upsertTrackerNavAnchor(row={}) {
   const pid=Number(row.pair_id), date=String(row.anchor_date||'');
@@ -416,8 +476,9 @@ function upsertTrackerNavAnchor(row={}) {
     return {ok:false,reason:'anchor_inputs_incomplete'};
   }
   const etfClose=Number(row.anchor_etf_close);
-  upsertNavAnchorStmt.run(pid,date,nav,und,fx,etfClose>0?etfClose:null,String(row.source||'official_nav'),Date.now());
-  return {ok:true,pair_id:pid,anchor_date:date};
+  const driftPct=Number.isFinite(Number(row.drift_pct))?Number(row.drift_pct):0;
+  upsertNavAnchorStmt.run(pid,date,nav,und,fx,etfClose>0?etfClose:null,driftPct,String(row.source||'official_nav'),Date.now());
+  return {ok:true,pair_id:pid,anchor_date:date,drift_pct:driftPct};
 }
 
 // beforeDate：只取严格早于该交易日的锚点（盘中估算不能用"当日收盘 NAV"当锚，否则就是未来函数）。
@@ -431,10 +492,17 @@ function getTrackerNavAnchor(pairId, beforeDate=null) {
   return db.prepare('SELECT * FROM tracker_nav_anchor WHERE pair_id=? ORDER BY anchor_date DESC LIMIT 1').get(pid)||null;
 }
 
-function getTrackerCloseOnDate(symbol,date) {
+// C1/C6: 优先读取交易所常规收盘基准（防止韩股 Nextrade 20:00 盘后价污染 KRX 15:30 估值锚）
+function getTrackerCloseOnDate(symbol,date,market=null) {
   const sym=String(symbol||'').toUpperCase();
-  if(!sym||!/^\d{4}-\d{2}-\d{2}$/.test(String(date||'')))return null;
-  const row=db.prepare('SELECT close FROM stock_kline WHERE symbol=? AND date=? LIMIT 1').get(sym,String(date));
+  const d=String(date||'');
+  if(!sym||!/^\d{4}-\d{2}-\d{2}$/.test(d))return null;
+  const mkt=market?String(market).toUpperCase():null;
+  const bench=mkt
+    ? db.prepare('SELECT close FROM tracker_underlying_close WHERE market=? AND symbol=? AND date=? LIMIT 1').get(mkt,sym,d)
+    : db.prepare('SELECT close FROM tracker_underlying_close WHERE symbol=? AND date=? ORDER BY updated_at DESC LIMIT 1').get(sym,d);
+  if(Number(bench?.close)>0)return Number(bench.close);
+  const row=db.prepare('SELECT close FROM stock_kline WHERE symbol=? AND date=? LIMIT 1').get(sym,d);
   const close=Number(row?.close);
   return close>0?close:null;
 }
@@ -446,34 +514,36 @@ function getTrackerFxCloseOnDate(fxPair,date) {
   return close>0?close:null;
 }
 
-function getTrackerDailyContext(etf, underlying, fxPair, etfQuoteDate, underlyingPrice, currentFx, underlyingQuoteDate = null) {
-  const date=String(etfQuoteDate||'').replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
-  // underlyingQuoteDate 用于校验正股实时报价是否对齐 ETF 交易日
-  // 跨市场场景：HK 周一开盘但 KR 周一休市时，underlyingPrice 实为 KR 上周五收盘价
-  // 若不校验就把该过时报价当作"今天"塞入 path 末尾，会导致 NAV 计算错误（虚高/虚低）
-  const undDateNorm = String(underlyingQuoteDate||'').replace(/\D/g,'').slice(0,8);
-  const etfDateNorm = String(etfQuoteDate||'').replace(/\D/g,'').slice(0,8);
+function getTrackerDailyContext(etf, underlying, fxPair, etfQuoteDate, underlyingPrice, currentFx, underlyingQuoteDate = null, options = {}) {
+  const etfMarket = options.etfMarket ? String(options.etfMarket).toUpperCase() : null;
+  const underlyingMarket = options.underlyingMarket ? String(options.underlyingMarket).toUpperCase() : null;
+  const date = providerIsoDate(etfQuoteDate, etfMarket) || String(etfQuoteDate||'').replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
+  const undIsoDate = providerIsoDate(underlyingQuoteDate, underlyingMarket) || null;
+  const undDateNorm = undIsoDate ? undIsoDate.replace(/-/g,'') : String(underlyingQuoteDate||'').replace(/\D/g,'').slice(0,8);
+  const etfDateNorm = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date.replace(/-/g,'') : String(etfQuoteDate||'').replace(/\D/g,'').slice(0,8);
   const underlyingStale = !!(undDateNorm && etfDateNorm && undDateNorm !== etfDateNorm);
-  // 样本窗口扩展到 90 日，提高波动率损耗估算的统计稳定性
-  const etfRows=db.prepare("SELECT date,close FROM stock_kline WHERE symbol=? AND close>0 ORDER BY date DESC LIMIT 90").all(String(etf||'').toUpperCase());
-  const undRows=db.prepare("SELECT date,close FROM stock_kline WHERE symbol=? AND close>0 ORDER BY date DESC LIMIT 90").all(String(underlying||'').toUpperCase()).reverse();
-  // etfPrevKlineDate/undPrevKlineDate 是 K 线"第二近"的日期，对应实时报价的 prev 日
-  // 跨市场休市时两者不一致（如 HK 7/17 开盘 KR 7/17 休市 → etf prev=7/17, und prev=7/16）
-  // 单会话公式 nav = etf.prev × (1 + lev × undRet) 隐含 prev 同日假设，prev 错位时失效
-  const etfPrevKlineDate=etfRows[1]?.date||null;
-  const undPrevKlineDate=undRows[undRows.length-2]?.date||null;
+  const etfSym = String(etf||'').toUpperCase();
+  const undSym = String(underlying||'').toUpperCase();
+  const etfRows=db.prepare("SELECT date,close FROM stock_kline WHERE symbol=? AND close>0 ORDER BY date DESC LIMIT 90").all(etfSym);
+  const undKlineRows=db.prepare("SELECT date,close FROM stock_kline WHERE symbol=? AND close>0 ORDER BY date DESC LIMIT 90").all(undSym).reverse();
+  const benchRows=underlyingMarket
+    ? db.prepare("SELECT date,close FROM tracker_underlying_close WHERE market=? AND symbol=? AND close>0 ORDER BY date DESC LIMIT 90").all(underlyingMarket,undSym)
+    : db.prepare("SELECT date,close FROM tracker_underlying_close WHERE symbol=? AND close>0 ORDER BY date DESC LIMIT 90").all(undSym);
+  const undMerged=new Map(undKlineRows.map(r=>[r.date,Number(r.close)]));
+  for(const r of benchRows){ if(Number(r.close)>0)undMerged.set(r.date,Number(r.close)); }
+  const undRows=[...undMerged.entries()].map(([d,close])=>({date:d,close})).sort((a,b)=>(a.date<b.date?-1:a.date>b.date?1:0)).slice(-90);
+  const etfPrevKlineDate=(date ? etfRows.find(r=>r.date<date)?.date : etfRows[1]?.date) || etfRows[1]?.date || null;
+  const undPrevKlineDate=(undIsoDate ? [...undRows].reverse().find(r=>r.date<undIsoDate)?.date : undRows[undRows.length-2]?.date) || undRows[undRows.length-2]?.date || null;
   if(!etfRows.length||undRows.length<2)return {available:false,reason:'daily_history_missing',underlyingStale,etfPrevKlineDate,undPrevKlineDate};
-  // 锚点查找：优先用 ETF 和正股 K 线的"最近共同日"，避免跨市场休市日（如 KR 7/17 休市 HK 开盘）
-  // 导致正股 K 线缺该日数据 → anchorIndex=-1 → 多会话路径失效 → 退回错误的单会话公式
   const undDates=new Set(undRows.map(r=>r.date));
-  const etfBase=etfRows.find(r=>(!date||r.date<date)&&undDates.has(r.date))
-             || etfRows.find(r=>undDates.has(r.date))
-             || etfRows[1]||etfRows[0];
+  // C1/C6: 严格禁止使用 >= date 的自锚点；找不到严格早于当前交易日的共同基准时返回 common_anchor_missing。
+  const etfBase=date
+    ? (etfRows.find(r=>r.date<date && undDates.has(r.date)) || etfRows.find(r=>r.date<date))
+    : (etfRows.find(r=>undDates.has(r.date)) || etfRows[1] || etfRows[0]);
+  if(!etfBase)return {available:false,reason:'common_anchor_missing',etfBaseDate:null,underlyingStale,etfPrevKlineDate,undPrevKlineDate};
   const anchorIndex=undRows.map(r=>r.date).lastIndexOf(etfBase.date);
   if(anchorIndex<0)return {available:false,reason:'common_anchor_missing',etfBaseDate:etfBase.date,underlyingStale,etfPrevKlineDate,undPrevKlineDate};
   const path=undRows.slice(anchorIndex).filter(r=>!date||r.date<=date);
-  // 只有当正股实时报价与 ETF 同一交易日时，才能把实时价当作"今天"的价格塞入 path 末尾
-  // 否则正股市场可能休市，underlyingPrice 是过时报价，应保持 path 用历史 K 线（不含"今天"）
   if(Number.isFinite(Number(underlyingPrice))&&date&&!underlyingStale){
     if(path.length&&path[path.length-1].date===date)path[path.length-1]={date,close:Number(underlyingPrice)};
     else if(!path.length||path[path.length-1].date<date)path.push({date,close:Number(underlyingPrice)});
@@ -481,7 +551,7 @@ function getTrackerDailyContext(etf, underlying, fxPair, etfQuoteDate, underlyin
   const fxRows=fxPair?db.prepare("SELECT date,close FROM tracker_fx_daily WHERE fx_pair=? AND date>=? ORDER BY date").all(String(fxPair),etfBase.date):[];
   const fxByDate=new Map(fxRows.map(x=>[x.date,x.close]));if(date&&Number(currentFx)>0)fxByDate.set(date,Number(currentFx));
   const fxComplete=!fxPair||path.every(x=>fxByDate.has(x.date));
-  return {available:path.length>=2,etfBaseDate:etfBase.date,etfBaseClose:etfBase.close,etfPrevKlineDate,undPrevKlineDate,underlyingPath:path,fxByDate:Object.fromEntries(fxByDate),fxComplete,
+  return {available:path.length>=2,etfBaseDate:etfBase.date,etfBaseClose:etfBase.close,etfPrevKlineDate,undPrevKlineDate,underlyingPath:path,underlyingRows:undRows,fxByDate:Object.fromEntries(fxByDate),fxComplete,
     sessions:path.length-1,lastUnderlyingDate:path[path.length-1]?.date||null,reason:path.length>=2?null:'no_underlying_move',
     underlyingStale};
 }
@@ -716,12 +786,220 @@ function getTrackerNavAudit(pairId){
     p90_abs:+percentile(residualAbs,.9).toFixed(3),
     max_abs:+residualAbs[residualAbs.length-1].toFixed(3),
   }:null;
+  const calibration = getTrackerCalibrationStatus(pid);
   return {pair_id:pid,status:rows.length>=20?'reference':'insufficient',sample_count:rows.length,
     basis:s.basis,sample_source:s.sample_source,official_samples:s.officialSamples,model_samples:s.modelSamples,
     mean_abs_premium:abs.length?abs.reduce((a,b)=>a+b,0)/abs.length:null,median_premium:median,
     next_day_repair_rate:repairs.length?repairs.filter(Boolean).length/repairs.length*100:null,
     strong_repair_rate:strongRepairs.length?strongRepairs.filter(Boolean).length/strongRepairs.length*100:null,
-    large_deviation_days:abs.filter(x=>x>=3).length,residual,rows:rows.slice(-30)};
+    large_deviation_days:abs.filter(x=>x>=3).length,residual,calibration,rows:rows.slice(-30)};
+}
+
+function medianValue(values) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function clampDriftPct(value) {
+  return Math.max(-0.5, Math.min(0.5, Number(value) || 0));
+}
+
+// C1/C6: 基于严格早于评估日的历史官方 NAV 残差计算因果日均漂移补偿，并落入 tracker_nav_calibration 账本。
+function rebuildPairCalibrationLedger({ pairId = null } = {}) {
+  const driftByPair = new Map();
+  const hasOfficial = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tracker_official_nav'").get();
+  if (!hasOfficial) return driftByPair;
+  const pairs = db.prepare('SELECT id,etf,etf_market,underlying,underlying_market,fx_pair,leverage,annual_cost_pct FROM tracker_pairs WHERE active=1').all()
+    .filter(p => pairId == null || Number(p.id) === Number(pairId));
+  const upsertCal = db.prepare(`INSERT INTO tracker_nav_calibration(
+      pair_id,date,anchor_date,official_nav,raw_est_nav,calibrated_est_nav,official_premium,raw_est_premium,calibrated_est_premium,
+      nav_drift_pct,applied_drift_pct,raw_error_pp,calibrated_error_pp,und_close,prev_und_close,fx_close,prev_fx_close,updated_at
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(pair_id,date) DO UPDATE SET
+      anchor_date=excluded.anchor_date,official_nav=excluded.official_nav,raw_est_nav=excluded.raw_est_nav,
+      calibrated_est_nav=excluded.calibrated_est_nav,official_premium=excluded.official_premium,
+      raw_est_premium=excluded.raw_est_premium,calibrated_est_premium=excluded.calibrated_est_premium,
+      nav_drift_pct=excluded.nav_drift_pct,applied_drift_pct=excluded.applied_drift_pct,
+      raw_error_pp=excluded.raw_error_pp,calibrated_error_pp=excluded.calibrated_error_pp,
+      und_close=excluded.und_close,prev_und_close=excluded.prev_und_close,
+      fx_close=excluded.fx_close,prev_fx_close=excluded.prev_fx_close,updated_at=excluded.updated_at`);
+  const updateDailyOfficial = db.prepare(`UPDATE tracker_premium_daily SET
+      model_premium=CASE WHEN premium_source IS NULL OR premium_source<>'official' THEN COALESCE(model_premium, premium) ELSE model_premium END,
+      premium=?, nav=?, nav_quality='official', nav_method='official_close', premium_source='official', updated_at=?
+    WHERE pair_id=? AND date=? AND (premium_source IS NULL OR premium_source<>'official')`);
+  const now = Date.now();
+  for (const pair of pairs) {
+    const pid = Number(pair.id);
+    const lev = Number(pair.leverage) || 2;
+    const offRows = db.prepare('SELECT date,nav,premium FROM tracker_official_nav WHERE pair_id=? AND nav>0 ORDER BY date ASC').all(pid);
+    if (!offRows.length) { driftByPair.set(pid, 0); continue; }
+    const rollingDrifts = [];
+    const calRows = [];
+    for (let i = 1; i < offRows.length; i++) {
+      const prev = offRows[i - 1], cur = offRows[i];
+      const gapDays = (Date.parse(`${cur.date}T00:00:00Z`) - Date.parse(`${prev.date}T00:00:00Z`)) / 86400000;
+      if (!(gapDays > 0 && gapDays <= 7) || Math.abs(cur.nav / prev.nav - 1) > 0.45) {
+        rollingDrifts.length = 0;
+        continue;
+      }
+      const undPrev = pair.underlying ? getTrackerCloseOnDate(pair.underlying, prev.date, pair.underlying_market) : null;
+      const undCur = pair.underlying ? getTrackerCloseOnDate(pair.underlying, cur.date, pair.underlying_market) : null;
+      if (!(undPrev > 0 && undCur > 0)) continue;
+      const fxPrev = pair.fx_pair ? getTrackerFxCloseOnDate(pair.fx_pair, prev.date) : 1;
+      const fxCur = pair.fx_pair ? getTrackerFxCloseOnDate(pair.fx_pair, cur.date) : 1;
+      if (!(fxPrev > 0 && fxCur > 0)) continue;
+      const rawEstNav = prev.nav * (1 + lev * (undCur / undPrev - 1)) * (fxCur / fxPrev);
+      if (!(rawEstNav > 0)) continue;
+      const windowDrifts = rollingDrifts.slice(-20);
+      const appliedDriftPct = windowDrifts.length >= 10 ? clampDriftPct(medianValue(windowDrifts)) : 0;
+      const calibratedEstNav = rawEstNav / (1 + appliedDriftPct / 100);
+      const navDriftPct = (rawEstNav / cur.nav - 1) * 100;
+      let offPrem = (cur.premium != null && Number.isFinite(Number(cur.premium))) ? Number(cur.premium) : null;
+      let rawEstPrem = null, calEstPrem = null, rawErrPp = null, calErrPp = null;
+      if (offPrem != null) {
+        const impliedClose = cur.nav * (1 + offPrem / 100);
+        rawEstPrem = (impliedClose / rawEstNav - 1) * 100;
+        calEstPrem = (impliedClose / calibratedEstNav - 1) * 100;
+        rawErrPp = rawEstPrem - offPrem;
+        calErrPp = calEstPrem - offPrem;
+      } else {
+        const etfClose = getTrackerCloseOnDate(pair.etf, cur.date, pair.etf_market);
+        if (etfClose > 0 && Math.abs(etfClose / cur.nav - 1) < 0.25) {
+          offPrem = (etfClose / cur.nav - 1) * 100;
+          rawEstPrem = (etfClose / rawEstNav - 1) * 100;
+          calEstPrem = (etfClose / calibratedEstNav - 1) * 100;
+          rawErrPp = rawEstPrem - offPrem;
+          calErrPp = calEstPrem - offPrem;
+        } else {
+          rawErrPp = (cur.nav / rawEstNav - 1) * 100;
+          calErrPp = (cur.nav / calibratedEstNav - 1) * 100;
+        }
+      }
+      calRows.push([
+        pid, cur.date, prev.date, +Number(cur.nav).toFixed(6), +rawEstNav.toFixed(6), +calibratedEstNav.toFixed(6),
+        offPrem != null ? +offPrem.toFixed(4) : null,
+        rawEstPrem != null ? +rawEstPrem.toFixed(4) : null,
+        calEstPrem != null ? +calEstPrem.toFixed(4) : null,
+        +navDriftPct.toFixed(4), +appliedDriftPct.toFixed(4),
+        +rawErrPp.toFixed(4), +calErrPp.toFixed(4),
+        undCur, undPrev, fxCur, fxPrev, now,
+      ]);
+      if (Math.abs(navDriftPct) <= 5) rollingDrifts.push(navDriftPct);
+    }
+    db.transaction((rowsToWrite, officialList) => {
+      for (const args of rowsToWrite) upsertCal.run(...args);
+      for (const o of officialList) {
+        if (o.premium != null && Number.isFinite(Number(o.premium))) {
+          updateDailyOfficial.run(Number(o.premium), Number(o.nav), now, pid, o.date);
+        }
+      }
+    })(calRows, offRows);
+    const latestWindow = rollingDrifts.slice(-20);
+    const latestDrift = latestWindow.length >= 10 ? clampDriftPct(medianValue(latestWindow)) : 0;
+    driftByPair.set(pid, +latestDrift.toFixed(4));
+  }
+  return driftByPair;
+}
+
+function summarizeCalMetrics(rows) {
+  if (!rows.length) return null;
+  const n = rows.length;
+  const mean = arr => arr.reduce((a, b) => a + b, 0) / arr.length;
+  const rawErrs = rows.map(r => Number(r.raw_error_pp)).filter(Number.isFinite);
+  const calErrs = rows.map(r => Number(r.calibrated_error_pp)).filter(Number.isFinite);
+  const calAbs = calErrs.map(Math.abs).sort((a, b) => a - b);
+  const rawAbs = rawErrs.map(Math.abs);
+  const recent10 = rows.slice(-10);
+  const recent10RawAbs = recent10.map(r => Math.abs(Number(r.raw_error_pp))).filter(Number.isFinite);
+  const recent10CalAbs = recent10.map(r => Math.abs(Number(r.calibrated_error_pp))).filter(Number.isFinite);
+  return {
+    sample_count: n,
+    raw_bias_pp: rawErrs.length ? +mean(rawErrs).toFixed(3) : null,
+    calibrated_bias_pp: calErrs.length ? +mean(calErrs).toFixed(3) : null,
+    raw_mae_pp: rawAbs.length ? +mean(rawAbs).toFixed(3) : null,
+    calibrated_mae_pp: calAbs.length ? +mean(calAbs).toFixed(3) : null,
+    median_abs_pp: calAbs.length ? +percentile(calAbs, 0.5).toFixed(3) : null,
+    p90_abs_pp: calAbs.length ? +percentile(calAbs, 0.9).toFixed(3) : null,
+    recent10_raw_mae_pp: recent10RawAbs.length ? +mean(recent10RawAbs).toFixed(3) : null,
+    recent10_calibrated_mae_pp: recent10CalAbs.length ? +mean(recent10CalAbs).toFixed(3) : null,
+  };
+}
+
+function getTrackerCalibrationStatus(pairId) {
+  const pid = Number(pairId);
+  if (!(pid > 0)) return { error: 'invalid pair_id' };
+  const pair = db.prepare('SELECT id,etf,etf_market,underlying,underlying_market,fx_pair,leverage,annual_cost_pct FROM tracker_pairs WHERE id=?').get(pid);
+  if (!pair) return { error: 'pair not found', pair_id: pid };
+  const anchor = db.prepare('SELECT * FROM tracker_nav_anchor WHERE pair_id=? ORDER BY anchor_date DESC LIMIT 1').get(pid) || null;
+  const hasOfficial = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tracker_official_nav'").get();
+  const latestOfficial = hasOfficial
+    ? (db.prepare('SELECT date,nav,premium,published_at,source_url FROM tracker_official_nav WHERE pair_id=? AND nav>0 ORDER BY date DESC LIMIT 1').get(pid) || null)
+    : null;
+  const officialCount = hasOfficial
+    ? (db.prepare('SELECT COUNT(*) c FROM tracker_official_nav WHERE pair_id=? AND nav>0').get(pid)?.c || 0)
+    : 0;
+  const undMarket = pair.underlying_market ? String(pair.underlying_market).toUpperCase() : null;
+  const undSym = pair.underlying ? String(pair.underlying).toUpperCase() : null;
+  const undBench = (undMarket && undSym)
+    ? db.prepare('SELECT COUNT(*) count, MAX(date) last_date FROM tracker_underlying_close WHERE market=? AND symbol=?').get(undMarket, undSym)
+    : { count: 0, last_date: null };
+  const undLastRow = (undMarket && undSym && undBench?.last_date)
+    ? db.prepare('SELECT close,source FROM tracker_underlying_close WHERE market=? AND symbol=? AND date=?').get(undMarket, undSym, undBench.last_date)
+    : null;
+  const fxBench = pair.fx_pair
+    ? db.prepare('SELECT COUNT(*) count, MAX(date) last_date FROM tracker_fx_daily WHERE fx_pair=?').get(String(pair.fx_pair))
+    : null;
+  const calAsc = db.prepare('SELECT * FROM tracker_nav_calibration WHERE pair_id=? ORDER BY date ASC LIMIT 250').all(pid);
+  const metrics = summarizeCalMetrics(calAsc);
+  return {
+    pair_id: pid,
+    etf: pair.etf,
+    etf_market: pair.etf_market,
+    underlying: pair.underlying,
+    underlying_market: pair.underlying_market,
+    calibrated: !!(anchor && Number(anchor.anchor_nav) > 0 && Number(anchor.anchor_und) > 0),
+    official_count: officialCount,
+    anchor: anchor ? {
+      anchor_date: anchor.anchor_date,
+      anchor_nav: anchor.anchor_nav,
+      anchor_und: anchor.anchor_und,
+      anchor_fx: anchor.anchor_fx,
+      anchor_etf_close: anchor.anchor_etf_close,
+      drift_pct: Number.isFinite(Number(anchor.drift_pct)) ? Number(anchor.drift_pct) : 0,
+      source: anchor.source,
+      updated_at: anchor.updated_at,
+    } : null,
+    latest_official: latestOfficial,
+    underlying_benchmark: undSym ? {
+      market: undMarket,
+      symbol: undSym,
+      count: undBench?.count || 0,
+      last_date: undBench?.last_date || null,
+      last_close: undLastRow?.close ?? null,
+      source: undLastRow?.source || null,
+    } : null,
+    fx_benchmark: pair.fx_pair ? {
+      fx_pair: pair.fx_pair,
+      count: fxBench?.count || 0,
+      last_date: fxBench?.last_date || null,
+    } : null,
+    metrics,
+    rows: calAsc.slice(-15).reverse().map(r => ({
+      date: r.date,
+      anchor_date: r.anchor_date,
+      official_nav: r.official_nav,
+      raw_est_nav: r.raw_est_nav,
+      calibrated_est_nav: r.calibrated_est_nav,
+      official_premium: r.official_premium,
+      raw_est_premium: r.raw_est_premium,
+      calibrated_est_premium: r.calibrated_est_premium,
+      applied_drift_pct: r.applied_drift_pct,
+      raw_error_pp: r.raw_error_pp,
+      calibrated_error_pp: r.calibrated_error_pp,
+    })),
+  };
 }
 
 function recordTrackerIntradayHistory(rec, marketState='closed') {
@@ -784,11 +1062,15 @@ export {
   getPremiumDistribution,
   // fx / daily / premium
   recordTrackerFxDaily,
+  recordTrackerUnderlyingClose,
+  importTrackerUnderlyingRows,
   upsertTrackerNavAnchor,
   getTrackerNavAnchor,
   getTrackerCloseOnDate,
   getTrackerFxCloseOnDate,
   getTrackerDailyContext,
+  rebuildPairCalibrationLedger,
+  getTrackerCalibrationStatus,
   recordTrackerPremiumDaily,
   getTrackerPremiumBands,
   recordTrackerIntradayHistory,

@@ -1,12 +1,10 @@
 /* 杠杆 ETF 决策看板页面样式。从 tracker.html 内嵌 <style> 抽出（P1），保留原有顺序与规则。 */
   * { box-sizing: border-box; }
-  /* flex 布局：body→header/globalIndexBar/wrap 纵向排列，split-layout 自动填满剩余高度，
-     消除全局滚动条（与股票监控看板 stock.css 同方案，替代 shared.css 的固定 100vh-155px 偏移） */
-  body.tracker-workspace { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; background: var(--ws-canvas); color: var(--ws-ink); display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-  header { flex-shrink: 0; }
-  #globalIndexBar { flex-shrink: 0; }
-  .toolbar { flex-shrink: 0; }
-  .tracker-workspace .split-layout { height: auto; flex: 1 1 0; min-height: 0; }
+  /* 桌面端由 workspace-theme.css 统一接管 split-layout 高度，避免全局滚动条 */
+  body.tracker-workspace { margin: 0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; background: var(--ws-canvas); color: var(--ws-ink); }
+  @media (max-width: 1079px) {
+    .tracker-workspace .split-layout { height: auto; }
+  }
   /* header/nav 样式已统一由 workspace-theme.css 管理 */
   .header-status-area { display:flex; align-items:center; gap:8px; margin-left:auto; }
   .header-status-area .hint { color:#c8ccd4; }
@@ -18,7 +16,7 @@
   .sort-header:hover { color:var(--ws-blue); }
   .sort-header[aria-pressed="true"] { color:var(--ws-blue); }
   .sort-indicator { width:10px; color:var(--ws-muted-soft); font-size:11px; line-height:1; }
-  .wrap { width: calc(100vw - 24px); max-width:1920px; margin: 12px auto 0; padding: 0; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  /* .wrap 统一由 workspace-theme.css .tracker-workspace .wrap 接管 */
   /* ===== 左右分栏主布局（布局规则由 shared.css .split-layout 接管） ===== */
   .list-card { display:flex; flex-direction:column; }
   .list-card .card-inner { flex:1; }
@@ -222,3 +220,9 @@
   .product-profile-meta { display:flex; flex-wrap:wrap; gap:8px 16px; margin:10px 0; color:var(--ws-muted); font-size:11px; }
   .product-profile-meta a { color:var(--ws-blue); }
   .product-profile-foot { margin-top:8px; color:var(--ws-muted-soft); font-size:11px; line-height:1.55; }
+  .cal-head-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .cal-sync-btn { height:26px; padding:0 10px; font-size:11.5px; }
+  .tracker-calibration-card .key-levels { margin-bottom:10px; }
+  .cal-manual-form { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; }
+  .cal-manual-form .fld { display:flex; flex-direction:column; gap:3px; font-size:11.5px; color:var(--ws-muted-soft); }
+  .cal-manual-form input { padding:6px 8px; border:1px solid var(--ws-line-strong); border-radius:6px; font-size:12.5px; color:var(--ws-ink); background:var(--ws-surface); }

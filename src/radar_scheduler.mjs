@@ -24,6 +24,9 @@ import { autoAuditProvisionalAssets } from './radar_query_api.mjs';
 const CHECK_INTERVAL_MS = 15 * 60 * 1000;    // 检查间隔：15 分钟
 const INTRADAY_INTERVAL_MS = 45 * 60 * 1000; // 盘中扫描间隔：45 分钟
 const FIRST_CHECK_DELAY_MS = 5_000;          // 启动后 5 秒首次检查
+// C1: 机会雷达调度仅扫描港美股（停止 CN A 股全市场扫描）
+const ACTIVE_SCAN_MARKETS = new Set(['US', 'HK']);
+const getActiveAdapters = () => getAllAdapters().filter(a => ACTIVE_SCAN_MARKETS.has(String(a.market || '').toUpperCase()));
 
 // 测试用：覆盖 getMarketStatus 返回值，使 _findNextDailyMarket 不依赖真实日历
 let _marketStatusOverrideForTest = null;
@@ -39,7 +42,7 @@ let _roundRobinStart = 0;
 
 // 审计修正（P1 资产审计自动化）：上次自动资产审计时间，节流到每小时一次。
 // 任务幂等（守卫式 upsert）。
-// 部署实测修正（部署环境）：资产审计不依赖扫描调度开关（RADAR_SCANNER_ENABLED
+// 部署实测修正：资产审计不依赖扫描调度开关（RADAR_SCANNER_ENABLED
 // 默认关闭，挂在 scheduleRadar 里会导致审计永不执行）——由
 // startAutoAssetAuditLoop 独立挂载，server 启动即生效。
 // 首轮延迟 120 秒（启动窗口已有物化表重建等负载，立即叠加首轮审计会阻塞
@@ -150,7 +153,7 @@ function hasResumableJob(market, tradeDate, now, trigger = 'scheduled_daily') {
     `).get(market, tradeDate, trigger);
     if (!job) return false;
     // partial/failed 且退避到期。
-    // 部署环境 2026-09-10 事故修正：retry_after==NULL 是 scanner 的终态标记
+    // 2026-09-10 事故修正：retry_after==NULL 是 scanner 的终态标记
     // （重试预算耗尽 / 僵尸回收 / 非交易日隔离，均不再重试），不是"未设退避"。
     // 旧写法把 NULL 当可续跑，与 scanner 语义相反，导致终态 job 被满速
     // 重复派发（重复 finalize + 全表扫 scan_items），事件循环饿死、看板瘫痪。
@@ -230,7 +233,7 @@ let _queueRunning = false;
 // P0-3: 15 分钟定时器只负责创建/唤醒 job，连续批次由 _processDailyQueue 处理
 function check(onRunComplete) {
   const now = Date.now();
-  const adapters = getAllAdapters();
+  const adapters = getActiveAdapters();
 
   // 0. 审计修正：回收跨日僵尸 running job（幂等）。
   //    旧调度只恢复当前交易日的 job，历史 running 永远无人处理。
@@ -317,7 +320,7 @@ async function _processDailyQueue(onRunComplete) {
  */
 function _findNextDailyMarket() {
   const now = Date.now();
-  const adapters = getAllAdapters();
+  const adapters = getActiveAdapters();
   const start = _roundRobinStart % adapters.length;
   _roundRobinStart = (_roundRobinStart + 1) % adapters.length;
   const ordered = [...adapters.slice(start), ...adapters.slice(0, start)];

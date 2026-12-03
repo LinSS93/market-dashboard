@@ -71,6 +71,27 @@ export function getFxRates() {
 }
 
 /**
+ * 同步注入主进程汇率缓存快照（供只读查询子进程复用实时汇率）。
+ */
+export function applyFxRatesSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return false;
+  const incoming = snapshot.rates;
+  if (!incoming || typeof incoming !== 'object') return false;
+  const next = { ...FALLBACK_RATES };
+  let valid = 0;
+  for (const key of Object.keys(FALLBACK_RATES)) {
+    const val = Number(incoming[key]);
+    if (Number.isFinite(val) && val > 0) {
+      next[key] = val;
+      valid++;
+    }
+  }
+  if (!valid) return false;
+  _cache = { rates: next, ts: Number(snapshot.ts) || Date.now() };
+  return true;
+}
+
+/**
  * 获取指定市场的货币代码。
  */
 export function getMarketCurrency(market) {
@@ -89,6 +110,8 @@ export function convertAccountSizeFromCny(accountSizeCny, market) {
   const { rates } = getFxRates();
   const usdCny = rates['USD/CNY'] || FALLBACK_RATES['USD/CNY'];
   if (!usdCny || usdCny <= 0) return accountSizeCny; // 兜底：汇率异常时不转换
+  // CNY → USD
+  if (cur === 'USD') return accountSizeCny / usdCny;
   const usdTarget = rates['USD/' + cur] || FALLBACK_RATES['USD/' + cur];
   if (!usdTarget || usdTarget <= 0) return accountSizeCny;
   // CNY → USD → 目标货币

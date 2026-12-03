@@ -45,7 +45,17 @@ export function createForwardReview(db, estimateTradeFee) {
     if (!statements.has(query)) statements.set(query, db.prepare(query));
     return statements.get(query);
   }
+  const hasTable = name => Boolean(sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
   const latest = market => sql('SELECT * FROM lf_period WHERE market=? ORDER BY start DESC LIMIT 1').get(market);
+  function memberMeta(market, symbol) {
+    const assetCategory = hasTable('radar_v2_asset_audit')
+      ? (sql('SELECT asset_category FROM radar_v2_asset_audit WHERE market=? AND symbol=?').get(market, symbol)?.asset_category || null)
+      : null;
+    const name = hasTable('radar_universe_members')
+      ? (sql('SELECT name FROM radar_universe_members WHERE market=? AND symbol=?').get(market, symbol)?.name || '')
+      : '';
+    return { assetCategory, name };
+  }
   function ensure(market, now, capital) {
     const status = getMarketStatus(market, now);
     const old = latest(market);
@@ -57,7 +67,10 @@ export function createForwardReview(db, estimateTradeFee) {
     const basket = sql('SELECT symbol FROM stock_watchlist WHERE market=? ORDER BY symbol')
       .all(market)
       .map(r => r.symbol)
-      .filter(symbol => isCommonEquityCandidate({ symbol, market }));
+      .filter(symbol => {
+        const meta = memberMeta(market, symbol);
+        return isCommonEquityCandidate({ symbol, market, name: meta.name, assetCategory: meta.assetCategory });
+      });
     sql('INSERT OR IGNORE INTO lf_period(market,start,end,capital,basket) VALUES(?,?,?,?,?)')
       .run(market,start,shift(start,29),capital,JSON.stringify(basket));
     return latest(market);
@@ -75,6 +88,9 @@ export function createForwardReview(db, estimateTradeFee) {
           last_seen=excluded.last_seen,samples=samples+1`).run(p.id,session.date,now,now);
       }
       for (const {symbol} of members) {
+        const meta = memberMeta(market, symbol);
+        const liveName = results[symbol]?.liveQuote?.name || results[symbol]?.name || meta.name;
+        if (!isCommonEquityCandidate({ symbol, market, name: liveName, assetCategory: meta.assetCategory })) continue;
         const d = results[symbol]?.swingDecision;
         const action = d?.actionable && !d.exitPending ? d.executionAction : 'WAIT';
         const previous = sql('SELECT * FROM lf_state WHERE period=? AND symbol=?').get(p.id,symbol);
@@ -86,8 +102,16 @@ export function createForwardReview(db, estimateTradeFee) {
         if (pending) sql("UPDATE lf_order SET status='withdrawn' WHERE period=? AND symbol=? AND status='pending'")
           .run(p.id,symbol);
         if (!isOrder(action) || !(d.recommendedShares > 0)) continue;
+        let qty = Math.floor(d.recommendedShares);
+        if (!isBuy(action)) {
+          const simShares = sql(`SELECT COALESCE(SUM(CASE WHEN action IN ('OPEN','ADD') THEN qty ELSE -qty END), 0) AS shares
+            FROM lf_order WHERE period=? AND symbol=? AND status='filled'`).get(p.id, symbol)?.shares || 0;
+          if (simShares <= 0) continue;
+          qty = Math.min(qty, simShares);
+        }
+        if (!(qty > 0)) continue;
         sql('INSERT INTO lf_order(period,symbol,day,action,issued,qty,low,high) VALUES(?,?,?,?,?,?,?,?)')
-          .run(p.id,symbol,session.date,action,now,Math.floor(d.recommendedShares),d.zones?.buyLow ?? null,d.zones?.buyHigh ?? null);
+          .run(p.id,symbol,session.date,action,now,qty,d.zones?.buyLow ?? null,d.zones?.buyHigh ?? null);
       }
     }
   });

@@ -5,10 +5,13 @@ export const broadMarket = Object.freeze({ US: 'SPY', HK: '02800' });
 
 // C1: Exclude leveraged/inverse ETFs and non-common-equity instruments from common-stock entry signals.
 const NON_COMMON_SYMBOLS = new Set([
-  'SPY', 'QQQ', 'IWM', 'DIA', 'TLT', 'GLD', 'SLV', 'USO', 'VXX', 'UVXY', 'SVXY',
+  'SPY', 'QQQ', 'IWM', 'DIA', 'TLT', 'GLD', 'SLV', 'IAU', 'SGOL', 'USO', 'UNG',
+  'VXX', 'UVXY', 'SVXY', 'AGG', 'BND', 'HYG', 'LQD', 'VOO', 'VTI', 'IVV', 'SCHD', 'ARKK',
+  'KWEB', 'FXI', 'MCHI', 'ASHR', 'EEM', 'EFA', 'VNQ',
   'SQQQ', 'TQQQ', 'SOXS', 'SOXL', 'SPXU', 'UPRO', 'SDS', 'SSO', 'QID', 'QLD',
   'NVDL', 'NVDD', 'NVDU', 'TSLL', 'TSLS', 'CONL', 'MSTU', 'MSTX', 'AMDL',
   'MUU', 'SNXX', 'DRAM', 'SKHY', 'SMH', 'SOXX', 'XLK', 'XLF', 'XLE', 'XLV',
+  'XLI', 'XLB', 'XLU', 'XLP', 'XLY', 'XLC', 'XLRE',
   '02800', '02828', '03033', '07200', '07500', '07226', '07552', '07709', '07747', '07299', '07568',
 ]);
 const NON_COMMON_NAME_RE = /\b(ETF|ETN|Trust|Warrant|Notes?|Preferred|Rights?|Ultra|2x|3x|Direxion|ProShares|GraniteShares|YieldMax|Defiance)\b|两倍|三倍|反向|牛证|熊证|轮证|认购|认沽|指数基金/i;

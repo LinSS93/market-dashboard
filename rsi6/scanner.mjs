@@ -1,7 +1,8 @@
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appendFile } from 'node:fs/promises';
-import { createApiHandler } from './api.mjs';
+import { existsSync } from 'node:fs';
+import { createApiHandler, buildSymbolDetail, marketStatusSummary } from './api.mjs';
 import Database from 'better-sqlite3';
 import { rsiWilder } from './lib/indicators.mjs';
 import { marketKlineParams } from './lib/market_adapter.mjs';
@@ -65,7 +66,7 @@ RSI6 超卖盘中观察扫描器（美股 / 港股）
   --no-gui                 不启动本地 GUI，保持纯命令行输出
   --gui-port=8687          GUI 监听端口
   --gui-host=127.0.0.1     GUI 监听地址；部署在无头机器上时可用内网 IP
-                           （如 127.0.0.1）供局域网访问，无鉴权，请勿暴露公网
+                           （如局域网 IP）供局域网访问，无鉴权，请勿暴露公网
   --all-current            每轮额外打印当前所有低于阈值的标的（默认只报变化）
   --out=路径               以 NDJSON 追加所有新触发/恢复事件；不会创建目录
   --source-db=路径         只读股票宇宙来源，默认环境变量 RSI6_SOURCE_DB，
@@ -724,6 +725,252 @@ async function runCycle(cacheDb, options, historyLimit) {
 }
 
 let apiHandler;
+// C9: 维护运行态只读上下文，供同进程 MCP 查询复用内存与缓存库
+let runtimeCtx = null;
+
+function normalizeRsi6MarketFilter(market, { allowAll = false } = {}) {
+  if (market == null || String(market).trim() === '') return null;
+  const upper = String(market).trim().toUpperCase();
+  if (allowAll && upper === 'ALL') return 'ALL';
+  if (SUPPORTED_MARKETS.has(upper)) return upper;
+  return { invalid: true, error: `不支持的市场：${market}（仅支持 US / HK）` };
+}
+
+function normalizeRsi6SymbolTarget(rawSymbol, rawMarket = null) {
+  let sym = String(rawSymbol || '').trim().toUpperCase();
+  if (!sym) return { ok: false, error: 'symbol_required' };
+  let explicitMarket = null;
+  if (rawMarket != null && String(rawMarket).trim() !== '') {
+    const parsedMarket = normalizeRsi6MarketFilter(rawMarket);
+    if (parsedMarket?.invalid) return { ok: false, error: parsedMarket.error };
+    explicitMarket = parsedMarket;
+  }
+  const prefixMatch = sym.match(/^(US|HK):(.+)$/);
+  if (prefixMatch) {
+    explicitMarket = explicitMarket || prefixMatch[1];
+    sym = prefixMatch[2].trim();
+  }
+  if (/\.HK$/i.test(sym)) {
+    explicitMarket = explicitMarket || 'HK';
+    sym = sym.replace(/\.HK$/i, '');
+  } else if (/\.(US|OQ|N)$/i.test(sym)) {
+    explicitMarket = explicitMarket || 'US';
+    sym = sym.replace(/\.(US|OQ|N)$/i, '');
+  }
+  const cleanSym = sym.replace(/[^A-Z0-9.-]/g, '');
+  if (!cleanSym) return { ok: false, error: 'symbol_required' };
+  const isDigits = /^\d{1,5}$/.test(cleanSym);
+  const market = explicitMarket || (isDigits ? 'HK' : 'US');
+  const symbol = market === 'HK' && /^\d{1,5}$/.test(cleanSym) ? cleanSym.padStart(5, '0') : cleanSym;
+  return { ok: true, market, symbol };
+}
+
+function computeAvgDollarVolume20(bars, latestDate) {
+  const clean = (bars || [])
+    .map(row => ({ date: row.date, close: Number(row.close), volume: Number(row.volume) }))
+    .filter(row => Number.isFinite(row.close) && row.close > 0);
+  const prior = clean.filter(row => (!latestDate || row.date < latestDate) && Number.isFinite(row.volume) && row.volume > 0);
+  const sample = prior.length >= 20 ? prior.slice(-20) : clean.filter(row => Number.isFinite(row.volume) && row.volume > 0).slice(-20);
+  if (sample.length < 20) return null;
+  return sample.reduce((sum, row) => sum + row.close * row.volume, 0) / 20;
+}
+
+// C9: 从缓存库恢复美/港各市场最近一次扫描的超卖列表（含启动重启/休市期间）
+export function loadPersistedOversoldBuckets(cacheDb, options = { markets: ['US', 'HK'], threshold: DEFAULT_THRESHOLD }) {
+  const markets = Array.isArray(options?.markets) && options.markets.length ? options.markets : ['US', 'HK'];
+  const threshold = Number.isFinite(Number(options?.threshold)) ? Number(options.threshold) : DEFAULT_THRESHOLD;
+  const buckets = {};
+  const meta = [];
+  const lastScanStmt = cacheDb.prepare(`SELECT MAX(last_scan_at) AS scanned_at FROM rsi6_scanner_state WHERE market=?`);
+  const oversoldStmt = cacheDb.prepare(`
+    SELECT st.market, st.symbol, s.name, s.market_cap, st.last_rsi6, st.last_price,
+      st.last_price_date, st.last_quote_time, st.last_scan_at
+    FROM rsi6_scanner_state st
+    JOIN rsi6_scanner_symbols s ON s.market = st.market AND s.symbol = st.symbol
+    WHERE st.market = ? AND s.active = 1 AND st.is_oversold = 1 AND st.last_rsi6 < ?
+    ORDER BY st.last_rsi6 ASC, st.symbol ASC
+  `);
+  const recentBarsStmt = cacheDb.prepare(`
+    SELECT date, close, volume FROM rsi6_scanner_daily_bars
+    WHERE market = ? AND symbol = ? ORDER BY date DESC LIMIT 25
+  `);
+  for (const market of markets) {
+    if (!SUPPORTED_MARKETS.has(market)) continue;
+    const scannedAt = Number(lastScanStmt.get(market)?.scanned_at) || 0;
+    const rows = oversoldStmt.all(market, threshold);
+    const items = rows.map(row => {
+      const bars = recentBarsStmt.all(market, row.symbol).reverse();
+      const series = bars.map(b => ({ date: b.date, close: Number(b.close), volume: Number(b.volume) }))
+        .filter(b => Number.isFinite(b.close) && b.close > 0);
+      const price = Number(row.last_price);
+      const asOfDate = row.last_price_date || series.at(-1)?.date || null;
+      if (Number.isFinite(price) && price > 0 && asOfDate) {
+        const lastBar = series.at(-1);
+        if (lastBar && lastBar.date === asOfDate) series[series.length - 1] = { ...lastBar, close: price };
+        else if (!lastBar || asOfDate > lastBar.date) series.push({ date: asOfDate, close: price, volume: null });
+      }
+      const closes = series.map(b => b.close);
+      const currency = INVESTABLE_FILTERS[market]?.currency || 'USD';
+      return {
+        market,
+        symbol: row.symbol,
+        name: row.name || null,
+        marketCap: row.market_cap ?? null,
+        avgDollarVolume20: computeAvgDollarVolume20(series, asOfDate),
+        currency,
+        rsi6: Number(Number(row.last_rsi6).toFixed(2)),
+        price: Number.isFinite(price) ? Number(price.toFixed(4)) : null,
+        volume: series.at(-1)?.volume ?? null,
+        asOfDate,
+        quoteTime: row.last_quote_time || null,
+        change1dPct: closes.length > 1 ? Number(((closes.at(-1) / closes.at(-2) - 1) * 100).toFixed(2)) : null,
+        change5dPct: closes.length > 5 ? Number(((closes.at(-1) / closes.at(-6) - 1) * 100).toFixed(2)) : null,
+        event: null,
+      };
+    });
+    if (scannedAt > 0 || items.length > 0) {
+      const effectiveAt = scannedAt || Date.now();
+      buckets[market] = { items, scannedAt: effectiveAt };
+      meta.push({ market, scannedAt: effectiveAt, count: items.length });
+    }
+  }
+  return { buckets, meta };
+}
+
+function withRsi6ReadContext(cacheDbPath, fn) {
+  if (!cacheDbPath && runtimeCtx?.cacheDb?.open) {
+    return fn(runtimeCtx);
+  }
+  const targetPath = cacheDbPath ? resolve(cacheDbPath) : DEFAULT_CACHE_DB;
+  if (!existsSync(targetPath)) {
+    return { ok: false, error: 'rsi6_scanner_not_initialized' };
+  }
+  const cacheDb = new Database(targetPath, { readonly: true, fileMustExist: true });
+  try {
+    const savedThreshold = Number(loadSetting(cacheDb, 'threshold'));
+    const threshold = Number.isFinite(savedThreshold) && savedThreshold >= 5 && savedThreshold <= 50
+      ? savedThreshold : DEFAULT_THRESHOLD;
+    const options = { markets: ['US', 'HK'], threshold, intervalSeconds: DEFAULT_INTERVAL_SECONDS };
+    const persisted = loadPersistedOversoldBuckets(cacheDb, options);
+    return fn({
+      cacheDb,
+      options,
+      getLastCycle: () => null,
+      getLastOversoldBuckets: () => persisted.buckets,
+      getLastOversoldMeta: () => persisted.meta,
+    });
+  } finally {
+    cacheDb.close();
+  }
+}
+
+// C9: 只读查询 RSI6 扫描总览与当前/休市保留的超卖名单
+export function getRsi6State({ market = null, maxRsi6 = null, limit = 100, cacheDbPath = null } = {}) {
+  const mkt = normalizeRsi6MarketFilter(market, { allowAll: true });
+  if (mkt?.invalid) return { ok: false, error: mkt.error };
+  let rsiUpper = null;
+  if (maxRsi6 != null && String(maxRsi6).trim() !== '') {
+    const n = Number(maxRsi6);
+    if (!Number.isFinite(n) || n <= 0 || n > 100) return { ok: false, error: 'invalid_max_rsi6' };
+    rsiUpper = n;
+  }
+  const safeLimit = Math.min(500, Math.max(1, Math.round(Number(limit) || 100)));
+  return withRsi6ReadContext(cacheDbPath, ctx => {
+    const status = marketStatusSummary();
+    const configuredMarkets = Array.isArray(ctx.options.markets) && ctx.options.markets.length ? ctx.options.markets : ['US', 'HK'];
+    const targetMarkets = mkt && mkt !== 'ALL' ? [mkt] : configuredMarkets;
+    const buckets = ctx.getLastOversoldBuckets ? (ctx.getLastOversoldBuckets() || {}) : {};
+    let meta = ctx.getLastOversoldMeta ? (ctx.getLastOversoldMeta() || []) : [];
+    const missingMarkets = targetMarkets.filter(m => !buckets[m]);
+    if (missingMarkets.length) {
+      const persisted = loadPersistedOversoldBuckets(ctx.cacheDb, { markets: missingMarkets, threshold: ctx.options.threshold });
+      for (const m of missingMarkets) {
+        if (persisted.buckets[m]) buckets[m] = persisted.buckets[m];
+      }
+      if (!meta.length && persisted.meta.length) meta = persisted.meta;
+    }
+    const merged = [];
+    for (const m of targetMarkets) {
+      const retained = !status[m]?.open;
+      for (const row of (buckets[m]?.items || [])) {
+        if (rsiUpper != null && !(Number(row.rsi6) <= rsiUpper)) continue;
+        merged.push({ ...row, retained });
+      }
+    }
+    merged.sort((a, b) => a.rsi6 - b.rsi6 || a.market.localeCompare(b.market) || a.symbol.localeCompare(b.symbol));
+    return {
+      ok: true,
+      now: Date.now(),
+      threshold: ctx.options.threshold,
+      intervalSeconds: ctx.options.intervalSeconds,
+      markets: targetMarkets,
+      marketStatus: status,
+      coverage: cacheCoverage(ctx.cacheDb, { ...ctx.options, markets: targetMarkets }),
+      lastCycle: ctx.getLastCycle ? ctx.getLastCycle() : null,
+      oversoldMeta: meta.filter(entry => targetMarkets.includes(entry.market)),
+      totalOversold: merged.length,
+      currentOversold: merged.slice(0, safeLimit),
+    };
+  });
+}
+
+// C9: 只读查询 RSI6 跌破阈值 / 恢复上穿事件历史
+export function getRsi6Events({ market = null, symbol = null, event = null, limit = 50, cacheDbPath = null } = {}) {
+  const mkt = normalizeRsi6MarketFilter(market, { allowAll: true });
+  if (mkt?.invalid) return { ok: false, error: mkt.error };
+  let eventFilter = null;
+  if (event != null && String(event).trim() !== '') {
+    const ev = String(event).trim();
+    if (ev !== 'crossed_below' && ev !== 'recovered_above') {
+      return { ok: false, error: `不支持的事件类型：${event}（仅支持 crossed_below / recovered_above）` };
+    }
+    eventFilter = ev;
+  }
+  let symFilter = null;
+  let effectiveMarket = mkt && mkt !== 'ALL' ? mkt : null;
+  if (symbol != null && String(symbol).trim() !== '') {
+    const target = normalizeRsi6SymbolTarget(symbol, effectiveMarket);
+    if (!target.ok) return { ok: false, error: target.error };
+    symFilter = target.symbol;
+    effectiveMarket = target.market;
+  }
+  const safeLimit = Math.min(200, Math.max(1, Math.round(Number(limit) || 50)));
+  return withRsi6ReadContext(cacheDbPath, ctx => {
+    const clauses = [];
+    const params = [];
+    if (effectiveMarket) { clauses.push('market=?'); params.push(effectiveMarket); }
+    if (symFilter) { clauses.push('symbol=?'); params.push(symFilter); }
+    if (eventFilter) { clauses.push('event=?'); params.push(eventFilter); }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const events = ctx.cacheDb.prepare(`
+      SELECT market, symbol, name, event, rsi6, price, as_of_date AS asOfDate, threshold, emitted_at AS emittedAt
+      FROM rsi6_scanner_events ${where} ORDER BY id DESC LIMIT ?
+    `).all(...params, safeLimit);
+    return {
+      ok: true,
+      threshold: ctx.options.threshold,
+      count: events.length,
+      events,
+    };
+  });
+}
+
+// C9: 只读查询单只美/港标的的 RSI6 状态、最近事件与近 10 日量价
+export function getRsi6SymbolDetail({ market = null, symbol = null, cacheDbPath = null } = {}) {
+  const target = normalizeRsi6SymbolTarget(symbol, market);
+  if (!target.ok) return { ok: false, error: target.error };
+  return withRsi6ReadContext(cacheDbPath, ctx => {
+    const detail = buildSymbolDetail({ cacheDb: ctx.cacheDb, market: target.market, symbol: target.symbol });
+    if (!detail) return { ok: false, error: 'symbol_required' };
+    const found = Boolean(detail.universe || detail.state || detail.events?.length || detail.recentBars?.length);
+    return {
+      ok: true,
+      threshold: ctx.options.threshold,
+      found,
+      ...detail,
+    };
+  });
+}
 
 export function serveRsi6(req, res, url) {
   if (apiHandler) return apiHandler(req, res, url);
@@ -747,16 +994,21 @@ export async function startRsi6() {
     const preRejected = Object.entries(universe.rejected).map(([reason, count]) => `${reason}:${count}`).join('，') || '无';
     console.log(`RSI6 扫描器已加载标准股票池：${universe.rows.length}/${universe.sourceCount} 只（${options.markets.join(', ')}${options.watchlistOnly ? '，仅自选股' : ''}）。预筛排除：${preRejected}。缓存库：${options.cacheDbPath}`);
     let lastCycle = null, rescanRequested = false;
-    // 按市场保留各自最后一次扫描的超卖列表：美股开盘轮次不能冲掉港股收盘前的数据。
-    const lastOversoldByMarket = {};
-    let lastOversoldMeta = [];
+    // C9: 启动时先从持久化表恢复美/港各市场最近一轮超卖名单，避免休市重启后丢失。
+    const persisted = loadPersistedOversoldBuckets(cacheDb, options);
+    const lastOversoldByMarket = persisted.buckets;
+    let lastOversoldMeta = persisted.meta;
+    const getLastCycle = () => lastCycle;
+    const getLastOversoldBuckets = () => lastOversoldByMarket;
+    const getLastOversoldMeta = () => lastOversoldMeta;
+    runtimeCtx = { cacheDb, options, getLastCycle, getLastOversoldBuckets, getLastOversoldMeta };
     apiHandler = createApiHandler({
           cacheDb, options,
           requestRescan: () => { rescanRequested = true; },
-          getLastCycle: () => lastCycle,
+          getLastCycle,
           // 交出分桶原始数据；「当前触发」的口径（只看开市市场/休市回退）由 gui_server 决定
-          getLastOversoldBuckets: () => lastOversoldByMarket,
-          getLastOversoldMeta: () => lastOversoldMeta,
+          getLastOversoldBuckets,
+          getLastOversoldMeta,
         });
     while (true) {
       const startedAt = Date.now();
@@ -796,6 +1048,7 @@ export async function startRsi6() {
       rescanRequested = false;
     }
   } finally {
+    runtimeCtx = null;
     apiHandler = null;
     cacheDb.close();
   }

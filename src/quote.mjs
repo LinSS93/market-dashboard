@@ -275,7 +275,8 @@ export async function fetchFxPair(fxPair) {
   if (hit !== undefined) return hit;
   try {
     const raw = await httpGet("https://hq.sinajs.cn/list=" + fxPair, { "Referer": "https://finance.sina.com.cn/" });
-    const parsed = parseSina(raw) || { price: 1, prevClose: 1 };
+    const parsed = parseSina(raw);
+    if (!parsed || !Number.isFinite(parsed.price) || parsed.price <= 0) return null;
     _store(key, parsed);
     return parsed;
   } catch (e) { return null; }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { evaluateTrackerSignal, premiumSignal, providerDate, resolveUnderlyingDecision } from '../src/tracker_signal.mjs';
+import { evaluateTrackerSignal, premiumSignal, providerDate, providerIsoDate, resolveUnderlyingDecision } from '../src/tracker_signal.mjs';
 import { resolveRegisteredTrackerProduct, registeredTrackerProductCount } from '../src/tracker_product_registry.mjs';
 
 const failures=[];
@@ -232,6 +232,23 @@ check((() => {
   return resolved.available===true && resolved.action==='OPEN'
     && resolveUnderlyingDecision(mismatched,'US').available===false;
 })(), 'tracker accepts only the decision produced by the currently selected stock personality');
+
+// C1/C6: 美股带 +08:00 时区时间戳按纽约本地交易日对齐，避免北京时间午夜后错切日期
+check(providerDate('2026-11-26T02:47:47+08:00', 'US') === '20261125'
+  && providerIsoDate('2026-11-26T02:47:47+08:00', 'US') === '2026-11-25',
+  'C1/C6: US providerTime with +08:00 offset converts to America/New_York trading date');
+
+check((() => {
+  const mixedSource = evaluateTrackerSignal(makeBaseInput({
+    etfMarket: 'US',
+    underlyingMarket: 'US',
+    etfProviderTime: '2026-11-26T02:47:47+08:00',
+    underlyingProviderTime: '2026-11-25 16:00:02',
+    navQuality: 'aligned',
+  }));
+  return mixedSource.signal === 'STRONG_BUY' && mixedSource.gate === 'pass'
+    && mixedSource.etfDate === '20261125' && mixedSource.underlyingDate === '20261125';
+})(), 'C1/C6: mixed Sina (+08:00) and Tencent (NY local) US quotes remain date-aligned');
 
 if(failures.length)process.exit(1);
 console.log('[OK] Tracker signal behavior checks passed.');

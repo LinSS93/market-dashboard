@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <script defer src="/assets/workspace-nav.js"></script>
-<title>股票监控</title>
+<title>股票监控 · Market Dashboard</title>
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <link rel="stylesheet" href="shared.css">
 <link rel="stylesheet" href="workspace-theme.css">
 <link rel="stylesheet" href="stock.css">
@@ -22,31 +23,26 @@
   </div>
 </header>
 
-<div id="globalIndexBar" class="global-index-bar" aria-label="全球大盘指数"></div>
-
 <div class="wrap">
   <div class="main-layout split-layout">
     <!-- 左：股票列表（可滚动） -->
     <div class="list-panel split-list">
-      <div class="list-card" data-list-view="focus">
+      <div class="list-card">
         <div class="board-list-heading">
-          <h2>自选决策看板</h2>
-          <div class="board-segment" aria-label="列表视图" role="group">
-            <button type="button" data-list-mode="focus" aria-pressed="true">浏览标的</button>
-            <button type="button" data-list-mode="table" aria-pressed="false">表格管理</button>
+          <h2>股票监控</h2>
+          <div class="heading-actions">
+            <button class="btn ghost" id="toggleManageBtn" type="button" aria-pressed="false" onclick="toggleStockManageMode()">管理列表</button>
+            <button class="btn" id="toggleAddBtn" type="button" aria-controls="addForm" aria-expanded="false" onclick="toggleAdd()">+ 添加</button>
+            <button class="btn ghost" id="openSettingsBtn" type="button" onclick="openSettingsModal()">设置</button>
           </div>
         </div>
-        <details class="lf-review" data-review="stock">
-          <summary>低频交易 · 30 天复盘</summary>
-        </details>
-        <script defer src="/assets/low-frequency-review.js"></script>
         <div class="portfolio-summary">
         <div id="portfolioBar" class="portfolio-bar" style="display:none"></div>
         <div id="actionQueueBar" class="action-queue-bar" style="display:none"></div>
         </div>
         <div class="toolbar">
           <div class="market-filter-buttons" id="mktFilter" role="group" aria-label="市场筛选">
-            <button class="active" onclick="selectAllMarkets()">全部市场</button>
+            <button class="active" onclick="selectAllMarkets()">全部</button>
             <button data-mkt="US" onclick="toggleMarket('US')">美股</button>
             <button data-mkt="HK" onclick="toggleMarket('HK')">港股</button>
             <button data-mkt="KR" onclick="toggleMarket('KR')">韩股</button>
@@ -54,15 +50,19 @@
           </div>
         <div class="list-tools">
           <input id="watchSearch" type="search" placeholder="搜索代码或名称" oninput="reSort()" aria-label="搜索自选股">
-          <select id="signalFilter" onchange="reSort()" aria-label="按信号筛选">
+          <select id="sortSel" onchange="onStockSortChange()" aria-label="排序方式">
+            <option value="auto">智能优先</option>
+            <option value="chg_desc">涨幅优先</option>
+            <option value="chg_asc">跌幅优先</option>
+            <option value="price_desc">现价高→低</option>
+            <option value="code_asc">代码 A→Z</option>
+            <option value="added">手动顺序</option>
+          </select>
+          <select id="signalFilter" onchange="reSort()" aria-label="按信号筛选" hidden>
             <option value="all">全部信号</option><option value="entry">可试仓 / 可加仓</option><option value="hold">持有观察</option><option value="observe">观望等待</option><option value="risk">减仓 / 清仓 / 风险回避</option>
           </select>
           <span id="watchCount" class="list-count">…</span>
         </div>
-          <span class="toolbar-spacer"></span>
-          <button class="btn" id="toggleAddBtn" type="button" aria-controls="addForm" aria-expanded="false" onclick="toggleAdd()">+ 添加</button>
-          <button class="btn ghost" id="openSettingsBtn" type="button" onclick="openSettingsModal()">看板设置</button>
-          <input type="hidden" id="sortSel" value="auto">
         </div>
 
         <div id="addForm" class="card" hidden>
@@ -76,27 +76,13 @@
         <div class="card-inner">
         <div class="board-loading" role="status">正在读取自选行情…</div>
         <div id="instrumentBoard" class="instrument-board"></div>
-        <div class="management-views board-segment" role="group" aria-label="股票表格列组">
-          <button type="button" data-fields="quotes" aria-pressed="true">行情</button>
-          <button type="button" data-fields="signals" aria-pressed="false">信号</button>
-          <button type="button" data-fields="positions" aria-pressed="false">持仓</button>
+        <div id="empty" class="hint" style="padding:14px 16px;display:none">还没有添加股票。点击「+ 添加」加入。</div>
         </div>
-        <table class="management-table" id="stockManagementTable" aria-label="自选股票管理表" data-fields="quotes">
-          <thead><tr>
-            <th scope="col" data-field="name"><button class="sort-header" type="button" id="sortCode" onclick="cycleSort('code')">名称 / 代码 <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
-            <th scope="col" data-field="price"><button class="sort-header" type="button" id="sortPrice" onclick="cycleSort('price')">现价 <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
-            <th scope="col" data-field="chg"><button class="sort-header" type="button" id="sortChg" onclick="cycleSort('chg')">涨跌幅 <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
-            <th scope="col" data-field="ext">盘前 / 盘后</th>
-            <th scope="col" data-field="signal">信号</th>
-            <th scope="col" data-field="ind">量价</th>
-            <th scope="col" data-field="sentiment">期权 / 空头</th>
-            <th scope="col" data-field="holding">持仓 / 成本</th>
-            <th scope="col" data-field="pl">浮动盈亏</th>
-            <th scope="col" data-field="action">操作</th>
-          </tr></thead>
-          <tbody id="gridBody"></tbody>
-        </table>
-        <div id="empty" class="hint" style="padding:14px 0;display:none">还没有添加股票。点击「+ 添加股票」加入。</div>
+        <div class="list-footer">
+          <details class="lf-review" data-review="stock">
+            <summary>低频交易 · 30 天复盘</summary>
+          </details>
+          <script defer src="/assets/low-frequency-review.js"></script>
         </div>
       </div>
     </div>
@@ -106,11 +92,17 @@
 
   <div id="detail" class="detail">
     <div class="detail-head board-detail-head">
-      <button class="back-btn" type="button" onclick="hideDetailPanel()">← 返回列表</button>
+      <div class="head-utility-row reading-utility">
+        <button class="back-btn" type="button" onclick="hideDetailPanel()">← 返回列表</button>
+        <div class="detail-head-actions">
+          <span id="d_h_algo" class="head-algo-slot"></span>
+          <button type="button" class="btn ghost btn-inline-remove" id="d_remove_btn" hidden onclick="removeSelectedStock()">移除自选</button>
+        </div>
+      </div>
       <!-- 三段式常驻标题栏：不论切到哪个 tab 都可见 -->
       <div id="d_head_idle" class="head-idle">
         <h2>— 选择股票查看详情 —</h2>
-        <div class="head-sub muted">点击左侧列表中的股票查看 K 线、技术指标、期权异动和空头情绪</div>
+        <div class="head-sub muted">点击左侧列表中的股票查看 K 线、技术指标、信号计划与持仓明细</div>
       </div>
       <div id="d_head_main" class="head-main" style="display:none">
         <!-- 第一行：名称 + 代码 + 市场标 + 财报标 + 分组标 + 决策徽章 -->
@@ -141,24 +133,13 @@
     </div>
 
     <section class="detail-tab-panel active" data-panel="decision">
-      <!-- 层 1：决策与执行（正式结论 + 三人格 + 关键计划 + 价格结构） -->
+      <!-- 层 1：决策与执行（评估 + 三变体对照 + 判断 + 关键价位 + 价格结构） -->
       <div id="d_decision" class="decision-card"></div>
 
-      <!-- 层 2：关键风险（聚合风险雷达，始终可见） -->
-      <div id="d_risk_card" class="risk-card"></div>
-
-      <!-- 层 3：决策依据（折叠，默认收起） -->
-      <details class="fold fold-basis">
-        <summary>决策依据<span class="muted fold-meta" id="d_basis_meta"></span></summary>
-        <div class="fold-content">
-          <div id="d_basis" class="basis-body"></div>
-        </div>
-      </details>
-
-      <!-- 层 4：与三人格算法同源的解释图 -->
-      <details class="stock-study-panel fold" id="stockStudy"><summary>价格走势与人格解释图</summary>
+      <!-- 层 2：与策略同源的 K 线解释图（默认展开） -->
+      <details class="stock-study-panel fold" id="stockStudy" open><summary>价格走势与策略位</summary>
         <div class="stock-study-head">
-          <div><strong>人格解释图</strong><small id="stockChartProfileNote">图表视角，不改变正式决策</small></div>
+          <div><strong>策略走势图</strong><small id="stockChartProfileNote">图表视角，不改变正式决策</small></div>
           <div class="stock-study-profile" role="group" aria-label="图表人格视角">
             <button type="button" data-chart-profile="responsive" onclick="setStockChartProfile('responsive')">敏捷观察</button>
             <button type="button" data-chart-profile="balanced" class="active" onclick="setStockChartProfile('balanced')">均衡决策</button>
@@ -167,6 +148,17 @@
         </div>
         <div id="stockChartStudySummary" class="stock-study-summary"></div>
         <div class="charts"><div id="chPrice" class="chart stock-profile-chart"></div></div>
+      </details>
+
+      <!-- 层 3：关键风险（聚合风险雷达） -->
+      <div id="d_risk_card" class="risk-card"></div>
+
+      <!-- 层 4：决策依据（折叠，默认收起） -->
+      <details class="fold fold-basis">
+        <summary>决策依据<span class="muted fold-meta" id="d_basis_meta"></span></summary>
+        <div class="fold-content">
+          <div id="d_basis" class="basis-body"></div>
+        </div>
       </details>
 
     </section>
@@ -182,23 +174,6 @@
         <section class="intel-section">
           <div class="intel-head"><h4>财报节奏</h4></div>
           <div id="d_earnings_cal" class="intel-body"></div>
-        </section>
-        <!-- 子 3：期权异动与情绪 -->
-        <section class="intel-section">
-          <div class="intel-head"><h4>期权异动与情绪<span class="muted intel-meta" id="d_opt_meta"></span></h4></div>
-          <div id="d_opt" class="intel-body optflow"></div>
-        </section>
-        <!-- 子 4：空头情绪 -->
-        <section class="intel-section">
-          <div class="intel-head"><h4>空头情绪<span class="muted intel-meta" id="d_short_meta"></span></h4></div>
-          <div id="d_short" class="intel-body"></div>
-        </section>
-        <!-- 子 5：LLM 新闻解读 -->
-        <section class="intel-section">
-          <div class="intel-head"><h4>LLM 新闻解读<span class="muted intel-meta" id="d_news_llm_meta"></span></h4>
-            <button id="d_news_llm_btn" class="btn ghost intel-action" type="button">解读最新 5 条（会调用模型）</button>
-          </div>
-          <div id="d_news_llm" class="intel-body news-llm-panel"><div class="detail-note soft compact">选择股票后加载最近新闻解读。</div></div>
         </section>
       </div>
     </section>
@@ -243,20 +218,6 @@
   </div><!-- /main-layout -->
 </div><!-- /wrap -->
 
-<dialog id="alertModal" class="modal" aria-label="提醒中心">
-  <div class="modal-box alert-center-box">
-    <button type="button" class="closeX" aria-label="关闭" onclick="closeAlertModal()">×</button>
-    <h2>本机浏览器通知</h2>
-    <p class="alert-center-lead">这里只管理当前浏览器的桌面通知权限。股票动作档位、Webhook 与通知文案统一在控制中心设置。</p>
-    <div class="alert-channel">
-      <div class="alert-channel-head"><span class="alert-channel-title">浏览器桌面通知</span><label class="switch"><input type="checkbox" id="browserChk" onchange="onBrowserToggle()"><span class="slider"></span></label></div>
-      <div id="browserStatusText" class="alert-channel-state off">读取权限中…</div>
-      <button id="browserGrantBtn" class="alert-inline-btn" type="button" onclick="enableNotify()">授权浏览器</button>
-    </div>
-    <p class="hint" style="margin-top:14px;line-height:1.6">浏览器提醒仅在本页保持打开时生效。<a href="/control#notification-settings">前往控制中心管理正式通知设置</a></p>
-  </div>
-</dialog>
-
 <!-- 分组选择模态框：Chip 选择 + 输入框新建，替代 window.prompt -->
 <dialog id="groupModal" class="modal" aria-label="分组管理">
   <div class="modal-box group-modal-box">
@@ -287,25 +248,6 @@
     <h2>看板设置</h2>
     <p class="settings-lead muted">股票监控与杠杆 ETF 追踪共用的全局配置。</p>
 
-    <div class="sec">
-      <div class="sec-t">决策人格</div>
-      <div id="settingsProfileGroup" class="settings-profile-group" role="radiogroup" aria-label="决策人格">
-        <button type="button" class="settings-profile-option" data-profile-id="responsive" role="radio" aria-checked="false">
-          <span class="settings-profile-name">敏捷观察</span>
-          <span class="settings-profile-desc">RSI6 短周期，反应快、信号多，适合盯短线变化</span>
-        </button>
-        <button type="button" class="settings-profile-option" data-profile-id="balanced" role="radio" aria-checked="false">
-          <span class="settings-profile-name">均衡决策</span>
-          <span class="settings-profile-desc">趋势/动量/量价均衡打分，默认的正式决策口径</span>
-        </button>
-        <button type="button" class="settings-profile-option" data-profile-id="confirmed" role="radio" aria-checked="false">
-          <span class="settings-profile-name">稳健确认</span>
-          <span class="settings-profile-desc">长周期多确认，信号少但过滤严，适合大级别判断</span>
-        </button>
-      </div>
-      <div id="settingsProfileState" class="save-state"></div>
-      <div class="settings-hint muted">未持仓标的的默认人格；已持仓标的沿用建仓时绑定的人格（需平仓后才跟随此设置）。</div>
-    </div>
     <details class="sec settings-group">
       <summary>列表偏好与表格列</summary>
       <div class="sec">
@@ -322,12 +264,7 @@
         <option value="observe">观望等待</option>
         <option value="risk">减仓 / 清仓 / 风险回避</option>
       </select>
-      <div class="settings-hint muted">页面加载时下拉的默认值。</div>
-      </div>
-      <div class="sec">
-      <div class="sec-t">列显隐</div>
-      <div id="settingsColumnToggles" class="chks settings-cols"></div>
-      <div class="settings-hint muted">取消勾选的列会从列表隐藏；名称/代码列固定显示。</div>
+      <div class="settings-hint muted">页面加载时默认按此信号筛选。</div>
       </div>
     </details>
     <details class="sec settings-group">
@@ -360,10 +297,7 @@
 <script defer src="action-taxonomy.cjs"></script>
 <script defer src="market-thresholds.cjs"></script>
 <script defer src="dashboard-shared.js"></script>
-<script defer src="data-health-ui.js"></script>
 <script defer src="sortable-list.js"></script>
-<script defer src="notification-center.js"></script>
 <script defer src="stock.js"></script>
-<script defer src="stock-earnings-patch.js"></script>
 </body>
 </html>

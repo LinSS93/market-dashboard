@@ -2,13 +2,14 @@
 // No scanner/scheduler imports and no database initialization or migration.
 import { SCORING_PROFILE_VERSION } from './radar_scoring.mjs';
 import { broadMarket, strengthReader } from './low_frequency_signals.mjs';
+import { formatQuantReasonZh, getQuantMfSymbolDecision } from './quant_mf_bridge.mjs';
 import { buildRadarTradePlan } from './radar_trade_plan.mjs';
 import { classifyByNameFallback } from './radar_universe.mjs';
 import { lastCompletedTradingDate } from './market_calendar.mjs';
 function parseJsonField(row, field) { try { return row?.[field] == null ? null : JSON.parse(row[field]); } catch { return null; } }
 function toError(error) { return error?.message || String(error); }
 const MARKET_TZ = { US: 'America/New_York', HK: 'Asia/Hong_Kong', CN: 'Asia/Shanghai' };
-const QUEUE_MARKETS = ['US', 'HK', 'CN'];
+const QUEUE_MARKETS = ['US', 'HK'];
 
 // 将 'YYYY-MM-DD' 转换为目标时区当天 00:00:00 对应的 epoch ms
 // 用于与 dossier.available_at（epoch ms）比较，实现"今日准入"过滤
@@ -50,7 +51,7 @@ function extractFirstFact(factsJson) {
 
 // === 持续研究候选池模型 ===
 //
-// 设计原则（回应 部署环境 review）：
+// 设计原则：
 //   标的进入候选池后持续保留，直到明确退出：
 //     1. 最新可行动正向 dossier 被否定（status='invalidated'）
 //        ※ 不再"任意一条 invalidated 整股退出"——旧负面论点被否定不影响新正向论点
@@ -433,7 +434,7 @@ export function readResearchQueue(db, { market, limit = 30, search, discovery = 
           ${discovery ? `AND m.market IN ('US','HK') ${hasWatchlistTable ? `AND NOT EXISTS (
             SELECT 1 FROM stock_watchlist w WHERE w.market=m.market AND w.symbol=m.symbol
           )` : ''}` : ''}
-          AND (@market IS NULL OR m.market = @market)
+          AND ((@market IS NULL AND m.market IN ('US', 'HK')) OR m.market = @market)
       )
       SELECT cl.market, cl.symbol, cl.channel, d.id AS dossier_id, d.change_type,
              d.direction, d.available_at, d.created_at, d.priority_level, d.status,
@@ -756,9 +757,35 @@ export function readResearchQueue(db, { market, limit = 30, search, discovery = 
         bonusMultiplier: bonus,
         now: nowMs,
       });
+      let qmf = null;
+      try {
+        const q = getQuantMfSymbolDecision(db, it.market, it.symbol, { now: nowMs });
+        if (q) {
+          const m0 = q.variants?.M0 || {};
+          qmf = {
+            covered: Boolean(q.covered),
+            rank: q.rank ?? null,
+            nScored: q.nScored ?? null,
+            score: q.score ?? null,
+            aboveMa100: Boolean(q.aboveMa100),
+            action: q.covered ? (m0.action || 'WAIT') : null,
+            reason: q.covered ? (m0.reason || null) : (q.reason || null),
+            reasonZh: q.covered ? (m0.reasonZh || formatQuantReasonZh(m0.reason, q.barsUntilRebalance)) : (q.reasonZh || formatQuantReasonZh(q.reason)),
+            outOfIndexProjected: Boolean(q.outOfIndexProjected),
+            buyLow: q.buyLow ?? null,
+            buyHigh: q.buyHigh ?? null,
+            stopPrice: q.stopPrice ?? null,
+            barsUntilRebalance: q.barsUntilRebalance ?? null,
+            algorithmId: q.covered ? (it.market === 'US' ? 'quant-mf-us-m0' : 'quant-mf-hk-m0') : 'legacy-arbiter-v6',
+          };
+        }
+      } catch {
+        qmf = null;
+      }
       return {
         ...it,
         trade_plan: plan.available ? plan : null,
+        quant_mf: qmf,
       };
     });
 

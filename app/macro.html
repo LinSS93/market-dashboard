@@ -1,16 +1,16 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <script defer src="/assets/workspace-nav.js"></script>
-<title>宏观看板 · Market Dashboard</title><link rel="stylesheet" href="/shared.css"><link rel="stylesheet" href="/workspace-theme.css">
+<title>宏观看板 · Market Dashboard</title><link rel="icon" type="image/svg+xml" href="/assets/favicon.svg"><link rel="stylesheet" href="/shared.css"><link rel="stylesheet" href="/workspace-theme.css">
 <style>
 .macro-workspace main{width:min(1140px,calc(100% - 40px));margin:28px auto 48px}
-.macro-workspace h2{margin:0;font-size:28px;letter-spacing:-.04em}
+.macro-workspace h2{margin:0;font-size:clamp(24px,2.4vw,28px);color:var(--ws-brand);letter-spacing:-.03em}
 .macro-workspace .section-title{margin:0;font-size:18px}
 .macro-workspace .actions{display:flex;gap:8px;flex-wrap:wrap}
 .macro-workspace .note,.macro-workspace small,#status{font-size:13px;color:var(--ws-muted);line-height:1.6}
 .macro-workspace h3.section-title{margin:26px 0 10px}
 .metric-grid,#markets{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr))}
-.macro-workspace .metric,.macro-workspace #markets article{min-width:0;padding:20px 22px;background:var(--ws-surface);border:0;border-radius:var(--ws-radius-lg);box-shadow:0 3px 8px rgb(22 45 73 / .045),0 12px 28px -15px rgb(22 45 73 / .22)}
+.macro-workspace .metric,.macro-workspace #markets article{min-width:0;padding:20px 22px;border-radius:var(--ws-radius)}
 .metric-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .metric h4,.macro-workspace #markets h3{font-size:16px;margin:0;color:var(--ws-ink-soft)}
 .metric strong,.macro-workspace #markets strong{display:inline-block;margin:12px 0 4px;font-size:34px;line-height:1.12;font-variant-numeric:tabular-nums;letter-spacing:-.045em}

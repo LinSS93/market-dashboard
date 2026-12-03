@@ -15,9 +15,40 @@ export function premiumSignal(premium,bandConfig=null) {
   return { signal:'HOLD', strength:'normal', reason:'溢折价处于正常成交范围' };
 }
 
-export function providerDate(value) {
-  const digits=String(value||'').replace(/\D/g,'');
-  return digits.length>=8?digits.slice(0,8):null;
+const TRACKER_MARKET_TZ = Object.freeze({
+  US: 'America/New_York',
+  HK: 'Asia/Hong_Kong',
+  KR: 'Asia/Seoul',
+  CN: 'Asia/Shanghai',
+});
+
+// C1/C6: 统一按市场本地交易日解析带时区偏移的时间戳，避免美股盘中跨北京时间午夜误切至次日。
+export function providerIsoDate(value, market = null) {
+  const text = String(value || '').trim();
+  if (!text) return null;
+  const tz = TRACKER_MARKET_TZ[String(market || '').toUpperCase()] || null;
+  if (tz && /[zZ]|[+-]\d{2}:?\d{2}$/.test(text)) {
+    const parsed = Date.parse(text);
+    if (Number.isFinite(parsed)) {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(new Date(parsed));
+      const y = parts.find(x => x.type === 'year')?.value;
+      const m = parts.find(x => x.type === 'month')?.value;
+      const d = parts.find(x => x.type === 'day')?.value;
+      if (y && m && d) return `${y}-${m}-${d}`;
+    }
+  }
+  const digits = text.replace(/\D/g, '');
+  return digits.length >= 8 ? `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}` : null;
+}
+
+export function providerDate(value, market = null) {
+  const iso = providerIsoDate(value, market);
+  return iso ? iso.replace(/-/g, '') : null;
 }
 
 export function resolveUnderlyingDecision(analysis, expectedMarket = null) {
@@ -189,8 +220,8 @@ function applyPostSignal(c, signal, gate, reason) {
 export function evaluateTrackerSignal(input={}) {
   const valuation = premiumSignal(input.premium, input.premiumBands);
   const lev = Math.max(1, Math.abs(Number(input.leverage) || 2));
-  const etfDate = providerDate(input.etfProviderTime);
-  const underlyingDate = providerDate(input.underlyingProviderTime);
+  const etfDate = providerDate(input.etfProviderTime, input.etfMarket);
+  const underlyingDate = providerDate(input.underlyingProviderTime, input.underlyingMarket);
   const datesAligned = !(etfDate && underlyingDate) || etfDate === underlyingDate;
   // 日期对齐校验：即使调用方传入 navQuality='cross_market_exact'/'cross_market_approx'，
   // 若 ETF 与正股实时报价日期不一致，仍强制降级为 date_mismatch。

@@ -3,11 +3,13 @@ import Database from 'better-sqlite3';
 import { readResearchQueue, readRadarDigest } from './radar_queue_read.mjs';
 import { readScanDiagnostics, readScanStats } from './radar_status_read.mjs';
 import { readControlNewsStorage } from './control_status_read.mjs';
+import { applyFxRatesSnapshot } from './fx_rate.mjs';
 let db;
 process.on('disconnect',()=>{try{db?.close();}finally{process.exit(0);}});
 process.on('message',({id,dbPath,operation,options})=>{
   let result;
   try {
+    if(options?._fxSnapshot) applyFxRatesSnapshot(options._fxSnapshot);
     if(!db)db=new Database(dbPath,{readonly:true,fileMustExist:true,timeout:250});
     // readonly protects main; do not enable query_only, which also forbids TEMP writes.
     result=db.transaction(()=>{

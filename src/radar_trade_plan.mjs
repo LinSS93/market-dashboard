@@ -7,9 +7,10 @@ import {
   isCommonEquityCandidate,
   leaderReader,
 } from './low_frequency_signals.mjs';
+import { buildQuantAlgorithmMeta, formatQuantReasonZh, getQuantMfSymbolDecision } from './quant_mf_bridge.mjs';
 
 const DEFAULT_RISK_CONFIG = Object.freeze({
-  accountSize: 300000,
+  accountSize: 100000,
   riskPerTradePct: 1.0,
   trancheOpen: 25,
   maxPositionRiskPct: 3.0,
@@ -87,9 +88,9 @@ export function estimateRadarBuyFee(market, price, quantity) {
   const px = Number(price) || 0;
   if (!(qty > 0 && px > 0)) return 0;
   if (m === 'US') {
-    return Number(Math.max(qty * 0.0049, 0.99).toFixed(2));
+    return Number(Math.max(qty * 0.01, 2.1).toFixed(2));
   }
-  const commission = Math.max(px * qty * 0.0003, 3);
+  const commission = Math.max(px * qty * 0.0005, 6);
   return Number((commission + 15).toFixed(2));
 }
 
@@ -129,6 +130,104 @@ export function buildRadarTradePlan(db, {
 
   const watchRow = h.watchlistCheck?.get(sym) || null;
   const currentShares = Math.max(0, Number(h.positionShares?.get(sym)?.shares || 0));
+
+  let quantEval = null;
+  try {
+    quantEval = getQuantMfSymbolDecision(db, mkt, sym, { now });
+  } catch { quantEval = null; }
+  if (quantEval && quantEval.covered && quantEval.buyLow != null && quantEval.buyHigh != null) {
+    const cfg = readRiskConfig(db);
+    const currency = getMarketCurrency(mkt);
+    const accountSize = convertAccountSizeFromCny(cfg.accountSize, mkt);
+    const session = getMarketStatus(mkt, now);
+    const quotePrice = Number(liveQuote?.price);
+    const hasLivePrice = Number.isFinite(quotePrice) && quotePrice > 0;
+    const quoteFresh = freshQuote(liveQuote, mkt, now);
+    const referencePrice = hasLivePrice ? quotePrice : Number(quantEval.close);
+    const inBuyZone = referencePrice >= quantEval.buyLow && referencePrice <= quantEval.buyHigh;
+    const slotAlloc = (accountSize * 0.96) / Math.max(1, Number(quantEval.maxSlots || (mkt === 'US' ? 10 : 4)));
+    const lot = mkt === 'HK' ? 100 : 1;
+    const rawShares = referencePrice > 0 ? Math.floor(slotAlloc / referencePrice) : 0;
+    const recommendedShares = Math.max(0, lot > 1 ? Math.floor(rawShares / lot) * lot : rawShares);
+    const m0 = quantEval.variants?.M0 || {};
+    const m0Action = String(m0.action || 'WAIT');
+
+    let status = 'wait_setup';
+    let statusLabel = '多因子观察中';
+    let executableNow = false;
+    let statusReason = `排名 #${quantEval.rank}/${quantEval.nScored}，距下次调仓 ${quantEval.barsUntilRebalance} 交易日。`;
+
+    if (m0Action === 'SELL') {
+      status = 'regime_wait';
+      statusLabel = '建议卖出/止损';
+      statusReason = `M0 主策略触发卖出 (${m0.reason || 'catastrophe_stop'})，暂不新增买单。`;
+    } else if (m0Action === 'BUY') {
+      if (!(recommendedShares > 0)) {
+        status = 'zero_shares';
+        statusLabel = '槽位预算不足 1 股';
+        statusReason = '按单槽位配置不足买入最小交易单位。';
+      } else if (!session.open) {
+        status = 'pre_market_plan';
+        statusLabel = 'T+1 开盘买区计划';
+        statusReason = `M0 主策略触发买入（#${quantEval.rank}）；开盘若位于 [${quantEval.buyLow}, ${quantEval.buyHigh}] 内可执行，离开买区即放弃。`;
+      } else if (!quoteFresh) {
+        status = 'await_fresh_quote';
+        statusLabel = '等待实时报价核验';
+        statusReason = `请在下单前确认实时成交价位于建议买区 ${quantEval.buyLow}–${quantEval.buyHigh} 内。`;
+      } else if (!inBuyZone) {
+        status = 'out_of_zone';
+        statusLabel = '已离开建议买区';
+        statusReason = `实时价 ${quotePrice} 已离开建议买区 ${quantEval.buyLow}–${quantEval.buyHigh}，按纪律放弃追单。`;
+      } else {
+        status = 'ready';
+        statusLabel = '买区内可执行';
+        executableNow = true;
+        statusReason = 'M0 主策略触发买入且实时价处于 T+1 买区内，可直接执行并归入持仓。';
+      }
+    } else if (!quantEval.aboveMa100) {
+      statusLabel = '低于 MA100 等待';
+      statusReason = `因子排名 #${quantEval.rank}/${quantEval.nScored}，但收盘尚未站稳 MA100。`;
+    } else if (quantEval.rank <= quantEval.entryRankCap) {
+      statusLabel = `达标待调仓 (${quantEval.barsUntilRebalance}日)`;
+      statusReason = `已进入前 ${quantEval.entryRankCap} 且站稳 MA100，等待 ${quantEval.barsUntilRebalance} 个交易日后的计划调仓日。`;
+    }
+
+    return {
+      available: true,
+      eligible: true,
+      market: mkt,
+      symbol: sym,
+      currency,
+      asOfDate: quantEval.asofDate,
+      inWatchlist: Boolean(watchRow),
+      currentShares,
+      entryReference: quantEval.close,
+      buyLow: quantEval.buyLow,
+      buyHigh: quantEval.buyHigh,
+      stopLoss: quantEval.stopPrice,
+      reassessment: null,
+      rewardRisk: null,
+      recommendedShares,
+      sharesBasis: `Quant-MF (M0) · 账户 ${Math.round(accountSize).toLocaleString()} ${currency} / ${quantEval.maxSlots} 槽位`,
+      estimatedFee: estimateRadarBuyFee(mkt, referencePrice, recommendedShares),
+      livePrice: hasLivePrice ? quotePrice : null,
+      inBuyZone,
+      marketOpen: Boolean(session.open),
+      executableNow,
+      status,
+      statusLabel,
+      statusReason,
+      regime: {
+        benchmark: broadMarket[mkt],
+        state: quantEval.regimeDetail?.m1_allow_entry ? 'BULL' : 'WEAK',
+        allowEntry: true,
+        reason: null,
+      },
+      algorithm: buildQuantAlgorithmMeta(mkt, sym, quantEval),
+      quantMf: quantEval,
+    };
+  }
+
   let { regime, metrics } = leaderReader(db, mkt, 'radar', now)(sym, bonusMultiplier);
   if (!metrics.ready) {
     ({ regime, metrics } = leaderReader(db, mkt, 'stock', now)(sym, bonusMultiplier));
@@ -185,6 +284,10 @@ export function buildRadarTradePlan(db, {
     status = 'regime_wait';
     statusLabel = '大盘走弱·空仓等待';
     statusReason = regime.reason;
+  } else if (metrics.hasFullHistory && !metrics.qualifiesEntry) {
+    status = 'wait_setup';
+    statusLabel = '等待趋势与回踩确认';
+    statusReason = metrics.waitReason || '中线平滑趋势或短线冷静回踩条件尚未满足，继续等待。';
   } else if (!(recommendedShares > 0)) {
     status = 'zero_shares';
     statusLabel = '风险预算可买为零';
@@ -248,5 +351,12 @@ export function buildRadarTradePlan(db, {
       rsi5: metrics.rsi5,
       waitReason: metrics.waitReason,
     },
+    algorithm: buildQuantAlgorithmMeta(
+      mkt,
+      sym,
+      null,
+      quantEval?.reason ? formatQuantReasonZh(quantEval.reason) : '未纳入多因子覆盖池，降级为旧版技术仲裁'
+    ),
+    quantMf: quantEval,
   };
 }

@@ -23,10 +23,11 @@
 
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { MARKET_DB_PATH } from './project_paths.mjs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const DB_PATH = MARKET_DB_PATH;
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const DB_PATH = join(__dirname, 'data', 'market_data.db');
 
 let _db = null;
 let _testDb = null;
@@ -972,7 +973,7 @@ function execSchema(db) {
     })();
   } catch (e) { reportMigrationError(e); }
 
-  // 旧大写 taxonomy 必须在运行库内实际迁移，不能依赖一个可能未在 部署环境 执行过的
+  // 旧大写 taxonomy 必须在运行库内实际迁移，不能依赖一个可能尚未执行过的
   // 手动清理脚本。该迁移保留原始事实与 dossier/outcome，只规范已知类型，或将
   // 无法可靠分类的 ROUTINE_DISCLOSURE 撤回并归档。
   normalizeLegacyEventTypes(db);
@@ -1025,7 +1026,7 @@ function execSchema(db) {
   // 每行 = 某 (market, symbol, channel) 的最新一条非 archived dossier。
   // 由 radar_v2_dossiers 上的 INSERT/UPDATE/DELETE 触发器增量维护（所有 producer
   // 与迁移路径自动覆盖，无需逐个改造写入口），候选池查询不再每次用窗口函数
-  // 重算全量 dossier（部署环境 实测 /radar/queue 4.3s 的主要重算成本）。
+  // 重算全量 dossier（实测 /radar/queue 4.3s 的主要重算成本）。
   // 启动时全量重建一次：幂等且可自愈（即使历史库触发器缺失/旧数据也能对齐）。
   db.exec(`
     CREATE TABLE IF NOT EXISTS radar_v2_channel_latest (
@@ -1690,7 +1691,7 @@ export const resetFailedItems = lazyStmt(`
   WHERE job_id = @job_id AND status IN ('failed', 'skipped') AND retry_count < @max_retries
 `);
 
-// 上游熔断时重置 item 重试预算（部署环境 2026-09-10 mass-skip 护栏）。
+// 上游熔断时重置 item 重试预算（2026-09-10 mass-skip 护栏）。
 // 熔断 = 确认是基础设施级故障（连续空 fetch），此时段产生的 skipped/failed
 // 不能消耗单标的重试预算，否则上游长时间故障会烧光预算，恢复后整日扫描
 // 永久终态、无法自愈。重置后 30 分钟退避到期的重试以满预算重新开始。

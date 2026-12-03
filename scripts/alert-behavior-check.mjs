@@ -30,5 +30,13 @@ check(normalizePersistedAlertSignal('stock:NVDA','OPEN')==='OPEN'
 check(normalizePersistedAlertSignal('etf:1','PROBE')==='PROBE',
   'persisted ETF actions still use the shared ETF taxonomy');
 
+const closeBypass=advanceAlertState({signal:'REDUCE',ts:10},'CLOSE',{primed:true,selected:true,allowNotify:true,now:20,cooldownMs:60000});
+check(closeBypass.notify && closeBypass.next.signal==='CLOSE',
+  'CLOSE bypasses cooldown so urgent exit transitions notify immediately');
+const cdPrev={signal:'OPEN',ts:10};
+const cdBlocked=advanceAlertState(cdPrev,'ADD',{primed:true,selected:true,allowNotify:true,now:20,cooldownMs:60000});
+check(!cdBlocked.notify && cdBlocked.reason==='cooldown' && cdBlocked.next===cdPrev,
+  'cooldown suppression preserves previous alert state');
+
 if(failures.length)process.exit(1);
 console.log('[OK] Alert behavior checks passed.');

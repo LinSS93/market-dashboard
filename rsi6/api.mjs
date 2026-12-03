@@ -8,14 +8,15 @@ function recentEvents(cacheDb, limit) {
   `).all(limit);
 }
 
-function marketStatusSummary() {
+// C9: 导出 marketStatusSummary 与 buildSymbolDetail，供 MCP 只读接口复用统一口径
+export function marketStatusSummary() {
   return Object.fromEntries(['US', 'HK'].map(market => {
     const status = getMarketStatus(market);
     return [market, { open: status.open, label: status.label, date: status.date, verified: status.verified }];
   }));
 }
 
-function buildSymbolDetail({ cacheDb, market, symbol }) {
+export function buildSymbolDetail({ cacheDb, market, symbol }) {
   const sym = String(symbol || '').trim().toUpperCase();
   if (!sym) return null;
   const mkt = String(market || 'US').trim().toUpperCase();

@@ -12,8 +12,6 @@ function assert(condition, message) {
 
 const controlHtml = read('app/control.html');
 const controlClient = read('app/control.js');
-const labHtml = read('app/scenario-research.html');
-const labClient = read('app/scenario-research.js');
 const stockJs = read('app/stock.js');
 const stockHtml = read('app/stock.html');
 const stockCss = read('app/stock.css');
@@ -27,10 +25,8 @@ const stockDecisionArbiter = read('src/stock_decision_arbiter.mjs');
 const stockDecisionPresentation = read('src/stock_decision_presentation.mjs');
 const stockStagePricePlan = read('src/stock_stage_price_plan.mjs');
 const stockSignalProfiles = read('src/stock_signal_profiles.mjs');
-const profileReviewCli = read('scripts/report-stock-profile-review.mjs');
 const radarIcCli = read('scripts/report-radar-cross-section-ic.mjs');
 const stockSignalContract = read('src/stock_signal_contract.mjs');
-const signalScoring = read('src/signal_scoring.mjs');
 const trackerSignal = read('src/tracker_signal.mjs');
 const trackerEngine = read('src/tracker_engine.mjs');
 const trackerClient = read('app/tracker.js');
@@ -38,24 +34,14 @@ const boundaryDoc = read('docs/architecture-boundaries.md');
 const decisionSystemDoc = read('docs/decision-system.md');
 const signalLifecycleStart = stockEngine.indexOf('if (url.pathname === "/stock/signal-lifecycle")');
 
-assert(stockEngine.includes('freezeEntryObservations(results, now)') &&
-  stockEngine.includes("STOCK_ENTRY_ALPHA_CAPTURE_ENABLED !== '0'"),
-  'entry-alpha capture is an optional research sidecar after formal signal logging');
-const entryCapture=stockEngine.slice(stockEngine.indexOf('function freezeEntryObservations('),
-  stockEngine.indexOf('const lastExitedEntryFollowup'));
-assert(entryCapture.includes('executionAction:decision?.executionAction') &&
-  !entryCapture.includes('executionAction:log?.execution_action'),
-  'daily observation passes the current decision action separately from the preserved first log');
-assert(!entryAlpha.includes("from './stock_engine.mjs'") &&
+assert(!stockEngine.includes('freezeEntryObservations(results, now)'), 'pruned entry-alpha runtime hook is absent from stock_engine');
+assert(!entryAlpha.includes("from './src/stock_engine.mjs'") &&
   !entryStatistics.includes('stock_engine.mjs') && !entryCli.includes("from '../src/stock_engine.mjs'") &&
   !entryCost.includes('stock_engine.mjs') && !entryCost.includes('better-sqlite3'),
   'read-only entry-alpha evaluation and shared costs do not import the production engine');
 assert(!server.includes("p === '/stock/entry-alpha'") &&
   boundaryDoc.includes('## 3.9 股票监控同股时机评估边界'),
   'entry-alpha remains offline research without a trading API');
-assert(!profileReviewCli.includes("from '../src/stock_engine.mjs'") && !profileReviewCli.includes('better-sqlite3')
-  && profileReviewCli.includes('/stock/scenario-research/dashboard'),
-  'profile-review CLI consumes the laboratory panel over read-only HTTP without importing the engine or opening a database');
 assert(radarIcCli.includes("{ readonly: true, fileMustExist: true }")
   && !radarIcCli.includes("from '../src/stock_engine.mjs'") && !radarIcCli.includes('radar_scanner.mjs')
   && !radarIcCli.includes('radar_query_api.mjs'),
@@ -63,7 +49,7 @@ assert(radarIcCli.includes("{ readonly: true, fileMustExist: true }")
 const signalLifecycleEnd = stockEngine.indexOf('if (url.pathname === "/stock/signal-transition")', signalLifecycleStart);
 const signalLifecycleRoute = stockEngine.slice(signalLifecycleStart, signalLifecycleEnd > signalLifecycleStart ? signalLifecycleEnd : undefined);
 const currentDecisionStart = stockEngine.indexOf('function attachCurrentDecision(');
-const currentDecisionEnd = stockEngine.indexOf('function buildResearchRankingSnapshot(', currentDecisionStart);
+const currentDecisionEnd = stockEngine.indexOf('// D7:', currentDecisionStart);
 const currentDecisionAssembler = stockEngine.slice(currentDecisionStart, currentDecisionEnd > currentDecisionStart ? currentDecisionEnd : undefined);
 
 const retiredAuthFiles = [
@@ -74,46 +60,37 @@ const retiredAuthFiles = [
 assert(retiredAuthFiles.every(file => !existsSync(resolve(root, file))), 'retired login/session assets are absent');
 assert(!server.includes("from './auth.mjs'") && !server.includes("p === '/auth/") && !server.includes('adminAuth'), 'server has no login routes or session guard');
 
-assert(!existsSync(resolve(root, 'app/lab.html')) && !existsSync(resolve(root, 'app/lab.js')), 'retired /lab UI assets are absent');
-assert(controlHtml.includes('<title>控制中心</title>') && controlHtml.includes('机会雷达'), 'control center owns the current Radar V2 switch');
+assert(!existsSync(resolve(root, 'app/scenario-research.html')) && !existsSync(resolve(root, 'app/scenario-research.js')), 'retired /lab UI assets are absent');
+assert(controlHtml.includes('<title>控制中心 · Market Dashboard</title>') && controlHtml.includes('机会雷达'), 'control center owns the current Radar V2 switch');
 assert(!controlHtml.includes('scenarioCollectionHealth') && !controlHtml.includes('实验室采集健康') && !controlClient.includes('renderScenarioCollection') && !server.includes('scenarioResearch:getScenarioResearchOperationsStatus'), 'control center does not surface laboratory collection health');
 assert(!controlHtml.includes('driftPanel') && !controlClient.includes('renderDrift') && !server.includes('signalDrift:getLatestSignalDriftReport'), 'control center does not surface laboratory signal-drift evaluation');
-assert(labHtml.includes('信号效果与漂移') && labHtml.includes('id="researchDriftPanel"') && labClient.includes('renderDrift') && stockEngine.includes('dashboard.signalDrift'), 'laboratory owns the read-only signal-drift evaluation');
 assert(!stockJs.includes('/stock/signal-drift-report') && !stockJs.includes('_signalDrift'), 'stock decision page does not fetch or present laboratory drift diagnostics');
-assert(labHtml.includes('线上实验样本') && labHtml.includes('id="researchRankingPanel"') && labClient.includes('renderResearchRanking') && stockEngine.includes('dashboard.researchRanking'), 'laboratory owns online samples and research-factor diagnostics');
-const navigationPages = ['land', 'stock', 'tracker', 'assets/rsi6', 'radar', 'macro', 'scenario-research', 'control'];
-assert(navigationPages.every(page => read(`app/${page}.html`).includes('src="/assets/workspace-nav.js"')), 'all workspaces load the shared navigation');
+const navigationPages = ['land', 'stock', 'tracker', 'assets/rsi6', 'radar', 'macro', 'control'];
+assert(navigationPages.every(page => read(`app/${page}.html`).includes('src="/assets/workspace-nav.js"')), 'all active workspaces load the shared navigation');
 const navigation = read('app/assets/workspace-nav.js');
-const boardRoutes = ['/stock', '/tracker', '/assets/rsi6.html', '/radar', '/macro', '/lab', '/control'];
+const boardRoutes = ['/stock', '/tracker', '/assets/rsi6.html', '/radar', '/macro', '/control'];
 const routePositions = boardRoutes.map(route => navigation.indexOf(`['${route}',`));
-assert(routePositions.every((pos, i) => pos >= 0 && (!i || pos > routePositions[i - 1])), 'the shared navigation includes every board in workspace order');
-// 2026-09 radar v2 → radar 改名后，V2 模块占用了 V1 的部分文件名（radar_feedback /
-// radar_outcomes / radar_query_api / radar_schema / radar_scoring），V2 的反馈实验
-// 路由族 /radar/feedback/* 也与 V1 同名。V1 防回归改为特征断言：V1 独有的
-// score-validation 路由保持缺席，且 V2 的 feedback/apply 保持禁用（人工确认门槛）。
-assert(!server.includes('/radar/score-validation') && server.includes('feedback/apply 已禁用'), 'v1 score-validation route stays removed and v2 feedback apply remains disabled');
-const retiredRadarV1Files = ['opportunity_radar.mjs', 'radar_adapters.mjs', 'radar_event_triage.mjs', 'radar_parser.mjs', 'radar_utils.mjs'];
-assert(retiredRadarV1Files.every(file => !existsSync(resolve(root, file))), 'retired Radar V1 source modules are absent');
-assert(!retiredRadarV1Files.some(file => server.includes(`from './${file}'`)), 'server imports only Radar runtime modules');
+assert(routePositions.every((pos, i) => pos >= 0 && (!i || pos > routePositions[i - 1])), 'the shared navigation includes every active board in workspace order');
+assert(!server.includes('/radar/score-validation') && !server.includes('/radar/feedback/apply'), 'v1 score-validation and pruned v2 feedback routes are absent');
+const retiredPrunedFiles = ['opportunity_radar.mjs', 'radar_adapters.mjs', 'radar_event_triage.mjs', 'radar_parser.mjs', 'radar_utils.mjs', 'llm_news.mjs', 'llm_company_profile.mjs', 'radar_thesis_producer.mjs', 'options_engine.mjs', 'economic_calendar.mjs', 'radar_feedback.mjs'];
+assert(retiredPrunedFiles.every(file => !existsSync(resolve(root, file))), 'retired/pruned backend modules are absent');
+assert(!retiredPrunedFiles.some(file => server.includes(`from './${file}'`)), 'server imports only kept runtime modules');
 assert(stockJs.includes('settingsRiskAccountSize') && stockJs.includes('/stock/risk-config'), 'stock dashboard hosts the sole live risk-configuration UI (migrated from control center)');
 assert(!stockEngine.includes('url.pathname === "/stock/risk-budget"'), 'legacy risk-budget endpoint is removed');
 assert(!stockEngine.includes('"/research/long-term-sensitivity"') && !stockEngine.includes('"/stock/experiment-summary"') && !stockEngine.includes('"/stock/intraday-confirmation"') && !stockEngine.includes('"/stock/minute-coverage"') && !stockEngine.includes('"/research/atr-sensitivity"'), 'removed experiment/intraday/minute-coverage routes are gone from the stock handler');
-assert(server.includes("p === '/lab'") && server.includes("scenario-research.html"), 'laboratory page is served from the scenario-research assets');
-assert(server.includes("p === '/scenario-research'") && server.includes("Location: '/lab'"), 'legacy scenario-research page route redirects to laboratory');
-assert(!server.includes("p.startsWith('/research/') || p.startsWith('/lab/')") && !server.includes("p.startsWith('/lab/')"), 'server removes the retired /lab compatibility API alias');
+assert(!server.includes("p === '/lab'") && !server.includes("p === '/scenario-research'") && !server.includes("p.startsWith('/research/')"), 'pruned /lab and /research routes are absent from server');
 assert(boundaryDoc.includes('正式') && boundaryDoc.includes('Shadow') && boundaryDoc.includes('兼容'), 'architecture boundary document records the three runtime classes');
 assert(boundaryDoc.includes('stock_stage_price_plan.mjs') && boundaryDoc.includes('buildSignalProfileChartStudies') && decisionSystemDoc.includes('stagePlan'), 'architecture documents the stage-price and profile-chart ownership boundaries');
 assert(server.includes("'/radar/") && server.includes('listRadarResearchQueue'), 'server exposes Radar V2 research queue endpoints instead of legacy radar page routes');
 assert(decisionSystemDoc.includes('它们不是第二套技术评分') && decisionSystemDoc.includes('不得弱化 `REDUCE/CLOSE`'), 'decision-system handover records conservative industry-risk boundaries');
-assert(labHtml.includes('机会阶段') && labHtml.includes('value="READY"') && labHtml.includes('value="RISK_OFF"') && !labHtml.includes('历史旧口径') && !labClient.includes("PROBE:'历史·试仓'"), 'laboratory exposes only the current opportunity-stage contract');
 assert(stockEngine.includes('stock-signal-v2026.11.23-low-frequency-v1') && decisionSystemDoc.includes('opportunityStage') && decisionSystemDoc.includes('executionAction'), 'runtime and decision contract use the direction-timing-risk engine identity');
 assert(stockSignalProfiles.includes("role:'timing'") && stockSignalProfiles.includes('const directionVotes = votes.filter') && stockDecisionArbiter.includes('directionAssessment') && stockDecisionArbiter.includes('timingAssessment') && stockDecisionArbiter.includes('riskAssessment'), 'one personality pipeline separates direction, timing and final risk without a second score');
 assert(stockSignalContract.includes('top-level score/signal/tradePlan fields are deliberately not accepted'), 'one stock signal contract owns personality selection and rejects retired top-level fields');
-assert(!stockDecisionArbiter.includes('analysis?.tradePlan') && !signalScoring.includes('analysis?.tradePlan') && !stockJs.includes('effectivePlan('), 'current decision, scoring and UI paths have no retired plan fallback');
+assert(!stockDecisionArbiter.includes('analysis?.tradePlan') && !stockJs.includes('effectivePlan('), 'current decision and UI paths have no retired plan fallback');
 assert(!stockEngine.includes('盘中信号（日K不足') && stockEngine.includes('分时指标只作数据诊断，不生成交易判断'), 'insufficient daily bars expose diagnostics only and cannot manufacture an intraday fallback signal');
 assert(!stockEngine.includes('Math.round(Math.abs(Number(profile.score)') && !stockEngine.includes('entry.score, entry.confidence'), 'personality direction score is never persisted as a fake calibrated confidence');
 assert(!stockEngine.includes('validationFatal') && !stockEngine.includes('可靠度校验尚未完成') && !stockDecisionArbiter.includes('validation_blocked'), 'historical validation and cold-start research never hard-block a current ready setup');
-assert(!currentDecisionAssembler.includes('getCachedActionReliability') && !currentDecisionAssembler.includes('reliability: ev') && !currentDecisionAssembler.includes('reliability:a.'), 'current analysis assembly excludes historical reliability while the laboratory may compute it on demand');
+assert(!currentDecisionAssembler.includes('getCachedActionReliability') && !currentDecisionAssembler.includes('reliability: ev') && !currentDecisionAssembler.includes('reliability:a.'), 'current analysis assembly excludes historical reliability');
 assert(!currentDecisionAssembler.includes('computeCompositeScore') && !currentDecisionAssembler.includes('scoreFactors:'), 'current decision assembly excludes laboratory research ranking fields');
 assert(
   trackerSignal.includes("from './stock_signal_contract.mjs'")
@@ -135,7 +112,7 @@ assert(
 assert(stockEngine.includes('stock_price_plan.mjs') && stockEngine.includes('buildStockPricePlan') && !stockEngine.includes('function computeSwingZones') && !stockEngine.includes('currentPrice * 0.04'), 'current stock runtime owns price levels through the setup-aware plan and has no generic ATR fallback');
 assert(stockEngine.includes('buildStockStagePricePlan') && stockJs.includes('sw&&sw.stagePlan') && !stockJs.includes('buildScenarioPresentation'), 'backend owns stage-aware price semantics and the stock UI only renders the completed contract');
 assert(stockEngine.includes('buildSignalProfileChartStudies') && stockSignalProfiles.includes("contractVersion: 'stock-profile-chart-studies-v1'") && stockJs.includes('/stock/chart-studies') && !stockJs.includes('closes.slice(i-19'), 'profile chart studies come from the shared backend indicator definitions instead of frontend MA reconstruction');
-assert(!signalScoring.includes('scoreToResearchBias') && !signalScoring.includes('TIER_THRESHOLDS'), 'research ranking no longer maps a continuous score into a second direction conclusion');
+assert(!stockEngine.includes('signal_scoring.mjs'), 'stock engine no longer imports laboratory research ranking');
 assert(!stockJs.includes('sw && sw.researchSignal') && !stockJs.includes('技术排序') && !stockJs.includes('scoreFactors') && !stockJs.includes('线上实验样本'), 'stock decision page exposes one formal conclusion and leaves research diagnostics to the laboratory');
 assert(stockJs.includes('decisionAssessmentsHtml') && stockJs.includes("['方向',sw.directionAssessment]") && stockJs.includes("['时机',sw.timingAssessment]") && stockJs.includes("['风险',sw.riskAssessment]"), 'stock decision page explains the one formal conclusion with three concise assessments');
 assert(!stockHtml.includes('fold-history') && !stockHtml.includes('d_decision_snapshot') && stockHtml.includes('data-tab="signals"'), 'stock decision page removes duplicate history while the dedicated signal tab remains');

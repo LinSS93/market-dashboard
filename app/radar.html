@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <script defer src="/assets/workspace-nav.js"></script>
-<title>机会雷达</title>
+<title>机会雷达 · Market Dashboard</title>
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <link rel="stylesheet" href="shared.css">
 <link rel="stylesheet" href="workspace-theme.css">
 <link rel="stylesheet" href="radar.css">
@@ -21,17 +22,21 @@
   <section class="radar-layout">
     <div class="panel dossier-list-panel">
       <div class="panel-head">
-        <h2 id="panelTitle">机会候选池</h2>
-        <span id="panelHint" class="hint"></span>
-      </div>
-      <details class="lf-review" data-review="radar">
-        <summary>自选外发现 · 30 天复盘</summary>
-      </details>
-      <script defer src="/assets/low-frequency-review.js"></script>
-      <div class="radar-tabs" role="tablist">
-        <button class="radar-tab active" type="button" data-tab="queue" role="tab" aria-selected="true">机会候选池</button>
-        <button class="radar-tab" type="button" data-tab="archive" role="tab" aria-selected="false">档案库</button>
-        <button class="radar-tab" type="button" data-tab="dismissed" role="tab" aria-selected="false">已隐藏</button>
+        <div class="panel-head-left">
+          <h2 id="panelTitle">机会雷达</h2>
+          <span id="panelHint" class="hint" hidden>港美股低频多因子 · M0 主策略 + M1/M2 对照</span>
+          <div class="radar-tabs radar-tabs-primary" role="tablist" aria-label="发现模式">
+            <button class="radar-tab active" type="button" data-tab="multifactor" role="tab" aria-selected="true">多因子精选</button>
+            <button class="radar-tab" type="button" data-tab="queue" role="tab" aria-selected="false">事件候选</button>
+          </div>
+        </div>
+        <div class="panel-head-right">
+          <div class="radar-tabs-secondary" role="tablist" aria-label="更多视图">
+            <button class="radar-tab radar-tab-sub" type="button" data-tab="archive" role="tab" aria-selected="false">档案库</button>
+            <button class="radar-tab radar-tab-sub" type="button" data-tab="dismissed" role="tab" aria-selected="false">已隐藏</button>
+          </div>
+          <button type="button" class="btn ghost mf-run-btn" id="mfRefreshBtn">同步打分</button>
+        </div>
       </div>
 
       <div class="toolbar">
@@ -39,31 +44,42 @@
           <button class="market-btn active" type="button" data-market="">全部</button>
           <button class="market-btn" type="button" data-market="US">美股</button>
           <button class="market-btn" type="button" data-market="HK">港股</button>
-          <button class="market-btn" type="button" data-market="CN" hidden>A 股</button>
         </div>
-        <span class="toolbar-spacer"></span>
+        <div id="mfVariantGroup" class="mf-seg" role="group" aria-label="多因子变体">
+          <button type="button" class="mf-seg-btn active" data-mf-var="M0" title="M0 纯因子主策略">M0 主策略</button>
+          <button type="button" class="mf-seg-btn" data-mf-var="M1" title="M1 大盘门控">M1 门控</button>
+          <button type="button" class="mf-seg-btn" data-mf-var="M2" title="M2 宏观仓控">M2 仓控</button>
+        </div>
         <input aria-label="搜索代码或名称" id="dossierSearch" class="dossier-search" placeholder="搜索代码或名称" type="search">
         <span id="dossierCount" class="hint"></span>
       </div>
+
+      <div id="mfStatusStrip" class="mf-status-strip"></div>
+
       <div id="dossierList" class="dossier-list">
         <div class="dossier-empty">正在加载...</div>
       </div>
-      <div id="listStatus" class="status-line"></div>
+
+      <div class="list-footer">
+        <details class="lf-review" data-review="radar">
+          <summary>自选外发现 · 30 天复盘</summary>
+        </details>
+        <script defer src="/assets/low-frequency-review.js"></script>
+        <div id="listStatus" class="status-line"></div>
+      </div>
     </div>
 
     <aside class="panel dossier-detail-panel">
       <div class="panel-head">
-        <h2>标的研究档案</h2>
         <button type="button" id="backToCandidates" class="btn ghost">返回列表</button>
         <span id="detailHint" class="hint"></span>
       </div>
       <div id="dossierDetail" class="dossier-detail dossier-detail-empty">
-        选择候选标的查看档案。
+        选择候选标的查看研究与交易计划。
       </div>
     </aside>
   </section>
 </main>
-
 
 <script defer src="dashboard-shared.js"></script>
 <script type="module" src="radar.js"></script>

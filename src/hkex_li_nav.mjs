@@ -13,14 +13,37 @@
 //   - premium 为港交所披露的 Premium / Discount (%)，单位已是百分点。
 
 import zlib from 'node:zlib';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { db } from './stock_engine.mjs';
-import { upsertTrackerNavAnchor, getTrackerCloseOnDate, getTrackerFxCloseOnDate } from './tracker_engine.mjs';
+import { lastCompletedTradingDate } from './market_calendar.mjs';
+import {
+  upsertTrackerNavAnchor,
+  getTrackerCloseOnDate,
+  getTrackerFxCloseOnDate,
+  importTrackerUnderlyingRows,
+  rebuildPairCalibrationLedger,
+  getTrackerCalibrationStatus,
+} from './tracker_engine.mjs';
+
+const execFileAsync = promisify(execFile);
 
 // 已核验的 HKEX 产品内部 stockId（披露易搜索参数，不是股票代码）。
 // 新增产品必须先人工核验 stockId，不能按代码猜。
 const HKEX_LI_PRODUCTS = {
   '07709': { stockId: '1000276797', label: 'CSOP SK Hynix Daily Max (2x)' },
+  '07747': { stockId: '1000260078', label: 'CSOP Samsung Electronics Daily Max (2x)' },
 };
+
+const MARKET_TIME_ZONES = Object.freeze({
+  HK: 'Asia/Hong_Kong',
+  KR: 'Asia/Seoul',
+  US: 'America/New_York',
+  CN: 'Asia/Shanghai',
+});
 
 const HKEX_BASE = 'https://www1.hkexnews.hk';
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -166,8 +189,32 @@ export function parseHkexLiNavWorkbook(buf, targetCode) {
 
 // ── 抓取 ────────────────────────────────────────────────────────────────────
 
+function marketTodayDate(market = 'HK', nowMs = Date.now()) {
+  const tz = MARKET_TIME_ZONES[String(market || 'HK').toUpperCase()] || 'Asia/Hong_Kong';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(nowMs));
+  const y = parts.find(p => p.type === 'year')?.value;
+  const m = parts.find(p => p.type === 'month')?.value;
+  const d = parts.find(p => p.type === 'day')?.value;
+  return (y && m && d) ? `${y}-${m}-${d}` : new Date(nowMs + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
 function hkDateToday() {
-  return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  return marketTodayDate('HK');
+}
+
+async function curlText(url, extraArgs = [], timeoutSec = 20) {
+  const { stdout } = await execFileAsync('curl.exe', [
+    '-sL', '-m', String(timeoutSec),
+    '-A', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+    ...extraArgs,
+    url,
+  ], { maxBuffer: 16 * 1024 * 1024 });
+  return stdout;
 }
 
 function ymdCompact(dateStr) {
@@ -229,8 +276,9 @@ function activePairsForProduct(productCode) {
  * options.pairId  只刷新指定 pair（默认全部 active 的港股 ETF pair）
  * options.days    回溯天数；0 = 自动（首次回填 400 天，之后从最近落表日 -10 天增量）
  */
-export async function refreshTrackerOfficialNav({ pairId = null, days = 0 } = {}) {
+export async function refreshTrackerOfficialNav({ pairId = null, days = 0, skipAnchorRebuild = false } = {}) {
   const result = { products: 0, files: 0, parsed: 0, written: 0, failed: 0, errors: [] };
+  const workbookBufferCache = new Map();
   for (const [productCode, meta] of Object.entries(HKEX_LI_PRODUCTS)) {
     const pairs = activePairsForProduct(productCode).filter(p => pairId == null || Number(p.id) === Number(pairId));
     if (!pairs.length) continue;
@@ -274,7 +322,12 @@ export async function refreshTrackerOfficialNav({ pairId = null, days = 0 } = {}
       const sourceUrl = `${HKEX_BASE}${file.FILE_LINK}`;
       let parsed;
       try {
-        parsed = parseHkexLiNavWorkbook(await withRetry(() => fetchBuffer(sourceUrl)), productCode);
+        let buf = workbookBufferCache.get(sourceUrl);
+        if (!buf) {
+          buf = await withRetry(() => fetchBuffer(sourceUrl));
+          workbookBufferCache.set(sourceUrl, buf);
+        }
+        parsed = parseHkexLiNavWorkbook(buf, productCode);
       } catch (e) {
         result.failed++;
         result.errors.push(`${productCode} ${file.FILE_LINK}: ${e.message}`);
@@ -301,12 +354,112 @@ export async function refreshTrackerOfficialNav({ pairId = null, days = 0 } = {}
       }
     }
   }
-  // 官方 NAV 落表后重建锚点：锚点只在 nav/正股收盘/同日汇率三者齐备时写入，
-  // 主键 (pair_id, anchor_date) 保证同日重复运行不产生重复行、不覆盖成半成品。
+  if (!skipAnchorRebuild) {
+    try {
+      result.anchors = rebuildTrackerNavAnchors({ pairId });
+    } catch (e) {
+      result.errors.push(`anchor rebuild: ${e.message}`);
+    }
+  }
+  return result;
+}
+
+// C1/C6: 同步交易所常规时段正股收盘价（尤其韩股 15:30 KST 收盘，避免 Naver 20:00 Nextrade 盘后价污染估值锚）。
+export async function syncTrackerUnderlyingCloses({ pairId = null, range = null } = {}) {
+  const pairs = db.prepare('SELECT id,underlying,underlying_market FROM tracker_pairs WHERE active=1 AND underlying IS NOT NULL').all()
+    .filter(p => pairId == null || Number(p.id) === Number(pairId));
+  const seen = new Set();
+  const synced = [], errors = [];
+  for (const p of pairs) {
+    const mkt = String(p.underlying_market || 'US').toUpperCase();
+    const sym = String(p.underlying || '').toUpperCase();
+    const key = `${mkt}:${sym}`;
+    if (!sym || seen.has(key)) continue;
+    seen.add(key);
+    const ysym = mkt === 'KR' ? `${sym.padStart(6, '0')}.KS`
+      : mkt === 'HK' ? `${sym.replace(/^0+/, '')}.HK`
+      : sym;
+    const maxCompletedDate = lastCompletedTradingDate(mkt) || shiftDate(marketTodayDate(mkt), -1);
+    // C1/C6: 仅保留已正式收盘的交易日，清理未收盘盘中bar避免污染后续估值基准
+    db.prepare('DELETE FROM tracker_underlying_close WHERE market=? AND symbol=? AND date>?').run(mkt, sym, maxCompletedDate);
+    const count = db.prepare('SELECT COUNT(*) c FROM tracker_underlying_close WHERE market=? AND symbol=?').get(mkt, sym)?.c || 0;
+    const reqRange = range || (count < 60 ? '2y' : '1mo');
+    try {
+      const raw = await withRetry(() => curlText(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ysym)}?range=${encodeURIComponent(reqRange)}&interval=1d`));
+      const json = JSON.parse(raw);
+      const r = json?.chart?.result?.[0];
+      const ts = r?.timestamp || [];
+      const closes = r?.indicators?.quote?.[0]?.close || [];
+      const rows = [];
+      for (let i = 0; i < ts.length; i++) {
+        const close = Number(closes[i]);
+        if (!(close > 0)) continue;
+        const date = marketTodayDate(mkt, Number(ts[i]) * 1000);
+        if (date <= maxCompletedDate) rows.push({ date, close });
+      }
+      const written = importTrackerUnderlyingRows(mkt, sym, rows, 'yahoo_exchange_close');
+      synced.push({ market: mkt, symbol: sym, ysym, written });
+      await new Promise(resolve => setTimeout(resolve, 350));
+    } catch (e) {
+      errors.push(`${key}: ${e.message}`);
+    }
+  }
+  return { synced, errors };
+}
+
+// C1/C6: 同步美股 ETF 官方收盘 NAV（Yahoo quoteSummary navPrice）。
+export async function refreshUsTrackerOfficialNav({ pairId = null } = {}) {
+  const pairs = db.prepare("SELECT id,etf,etf_market,label FROM tracker_pairs WHERE active=1 AND UPPER(etf_market)='US'").all()
+    .filter(p => pairId == null || Number(p.id) === Number(pairId));
+  const result = { products: pairs.length, written: 0, failed: 0, errors: [] };
+  if (!pairs.length) return result;
+  const cookieFile = path.join(os.tmpdir(), `tracker_yh_${process.pid}_${Date.now()}.txt`);
   try {
-    result.anchors = rebuildTrackerNavAnchors({ pairId });
+    await withRetry(() => curlText('https://fc.yahoo.com', ['-c', cookieFile], 12));
+    const crumb = (await withRetry(() => curlText('https://query2.finance.yahoo.com/v1/test/getcrumb', ['-b', cookieFile, '-c', cookieFile], 12))).trim();
+    if (!crumb || crumb.length > 60 || /</.test(crumb)) {
+      throw new Error('Yahoo crumb unavailable');
+    }
+    const nyToday = marketTodayDate('US');
+    for (const pair of pairs) {
+      try {
+        const url = `https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(pair.etf)}?modules=summaryDetail,price&crumb=${encodeURIComponent(crumb)}`;
+        const raw = await withRetry(() => curlText(url, ['-b', cookieFile], 15));
+        const json = JSON.parse(raw);
+        const res = json?.quoteSummary?.result?.[0];
+        const nav = Number(res?.summaryDetail?.navPrice?.raw);
+        const regularPrice = Number(res?.price?.regularMarketPrice?.raw);
+        const regularTime = Number(res?.price?.regularMarketTime);
+        if (!(nav > 0) || !Number.isFinite(regularTime)) {
+          result.failed++;
+          result.errors.push(`${pair.etf}: navPrice unavailable`);
+          continue;
+        }
+        const navDate = marketTodayDate('US', regularTime * 1000);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(navDate) || navDate > nyToday) {
+          result.failed++;
+          result.errors.push(`${pair.etf}: invalid navDate ${navDate}`);
+          continue;
+        }
+        if (regularPrice > 0 && Math.abs(regularPrice / nav - 1) >= 0.15) {
+          result.failed++;
+          result.errors.push(`${pair.etf}: price/nav mismatch (${regularPrice} vs ${nav})`);
+          continue;
+        }
+        const premium = regularPrice > 0 ? +((regularPrice / nav - 1) * 100).toFixed(4) : null;
+        const sourceUrl = `https://finance.yahoo.com/quote/${encodeURIComponent(pair.etf)}`;
+        const info = upsertOfficialNav.run(Number(pair.id), navDate, nav, premium, `${navDate} close`, sourceUrl);
+        if (info.changes > 0) result.written++;
+      } catch (e) {
+        result.failed++;
+        result.errors.push(`${pair.etf}: ${e.message}`);
+      }
+    }
   } catch (e) {
-    result.errors.push(`anchor rebuild: ${e.message}`);
+    result.failed += pairs.length;
+    result.errors.push(e.message);
+  } finally {
+    try { fs.unlinkSync(cookieFile); } catch {}
   }
   return result;
 }
@@ -318,11 +471,12 @@ const MAX_ANCHOR_CANDIDATES = 12;
  * 幂等：同一 anchor_date 反复写同一组值；找不到完整三元组时跳过（不写半成品）。
  */
 export function rebuildTrackerNavAnchors({ pairId = null } = {}) {
-  const today = hkDateToday();
-  const pairs = db.prepare('SELECT id,etf,underlying,fx_pair,leverage FROM tracker_pairs WHERE active=1').all()
+  const driftByPair = rebuildPairCalibrationLedger({ pairId });
+  const pairs = db.prepare('SELECT id,etf,etf_market,underlying,underlying_market,fx_pair,leverage FROM tracker_pairs WHERE active=1').all()
     .filter(p => pairId == null || Number(p.id) === Number(pairId));
   const written = [], skipped = [];
   for (const pair of pairs) {
+    const today = marketTodayDate(pair.etf_market || 'HK');
     const candidates = db.prepare(`SELECT date,nav FROM tracker_official_nav
       WHERE pair_id=? AND nav>0 AND date<=? ORDER BY date DESC LIMIT ?`)
       .all(Number(pair.id), today, MAX_ANCHOR_CANDIDATES);
@@ -330,22 +484,66 @@ export function rebuildTrackerNavAnchors({ pairId = null } = {}) {
     for (const c of candidates) {
       const date = String(c.date);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) { miss = 'bad_official_date'; continue; }
-      const und = getTrackerCloseOnDate(pair.underlying, date);
+      const und = getTrackerCloseOnDate(pair.underlying, date, pair.underlying_market);
       if (!(und > 0)) { miss = 'underlying_close_missing'; continue; }
       const fx = pair.fx_pair ? getTrackerFxCloseOnDate(pair.fx_pair, date) : 1;
       if (!(fx > 0)) { miss = 'fx_close_missing'; continue; }
-      anchor = { date, nav: Number(c.nav), und, fx, etf: getTrackerCloseOnDate(pair.etf, date) };
+      anchor = { date, nav: Number(c.nav), und, fx, etf: getTrackerCloseOnDate(pair.etf, date, pair.etf_market) };
       break;
     }
     if (!anchor) { skipped.push({ pair_id: pair.id, reason: miss }); continue; }
+    const driftPct = driftByPair.get(Number(pair.id)) ?? 0;
     const r = upsertTrackerNavAnchor({
       pair_id: pair.id, anchor_date: anchor.date, anchor_nav: anchor.nav,
-      anchor_und: anchor.und, anchor_fx: anchor.fx, anchor_etf_close: anchor.etf, source: 'official_nav',
+      anchor_und: anchor.und, anchor_fx: anchor.fx, anchor_etf_close: anchor.etf,
+      drift_pct: driftPct, source: 'official_nav',
     });
-    if (r.ok) written.push({ pair_id: pair.id, anchor_date: anchor.date, anchor_nav: anchor.nav, anchor_und: anchor.und, anchor_fx: anchor.fx });
+    if (r.ok) written.push({ pair_id: pair.id, anchor_date: anchor.date, anchor_nav: anchor.nav, anchor_und: anchor.und, anchor_fx: anchor.fx, drift_pct: driftPct });
     else skipped.push({ pair_id: pair.id, reason: r.reason });
   }
   return { written, skipped };
+}
+
+export function calibrateTrackerManualNav({ pairId, date, nav, premium = null } = {}) {
+  const pid = Number(pairId);
+  const d = String(date || '').trim();
+  const n = Number(nav);
+  if (!(pid > 0)) return { ok: false, error: '无效的追踪配对 ID' };
+  const pair = db.prepare('SELECT id,etf,etf_market FROM tracker_pairs WHERE id=?').get(pid);
+  if (!pair) return { ok: false, error: '未找到对应的追踪配对' };
+  const today = marketTodayDate(pair.etf_market || 'HK');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(`${d}T00:00:00Z`)) || d > today) {
+    return { ok: false, error: `日期格式无效或晚于市场当日 (${today})` };
+  }
+  if (!(n > 0) || !Number.isFinite(n)) return { ok: false, error: '官方单位净值必须大于 0' };
+  let resolvedPrem = (premium != null && premium !== '' && Number.isFinite(Number(premium))) ? Number(premium) : null;
+  if (resolvedPrem == null) {
+    const etfClose = getTrackerCloseOnDate(pair.etf, d, pair.etf_market);
+    if (etfClose > 0) resolvedPrem = +((etfClose / n - 1) * 100).toFixed(4);
+  }
+  upsertOfficialNav.run(pid, d, n, resolvedPrem, `${d} manual`, 'manual_calibration');
+  const anchors = rebuildTrackerNavAnchors({ pairId: pid });
+  return { ok: true, anchors, status: getTrackerCalibrationStatus(pid) };
+}
+
+export async function runTrackerCalibration({ pairId = null, days = 0, syncFxFn = null } = {}) {
+  const fx = syncFxFn ? await syncFxFn() : null;
+  const underlying = await syncTrackerUnderlyingCloses({ pairId });
+  const hk = await refreshTrackerOfficialNav({ pairId, days, skipAnchorRebuild: true });
+  const us = await refreshUsTrackerOfficialNav({ pairId });
+  const anchors = rebuildTrackerNavAnchors({ pairId });
+  const targetPairs = db.prepare('SELECT id FROM tracker_pairs WHERE active=1').all()
+    .filter(p => pairId == null || Number(p.id) === Number(pairId));
+  const statuses = targetPairs.map(p => getTrackerCalibrationStatus(p.id));
+  return {
+    fx,
+    underlying,
+    hk,
+    us,
+    anchors,
+    statuses,
+    errors: [...(underlying.errors || []), ...(hk.errors || []), ...(us.errors || [])],
+  };
 }
 
 export function getTrackerOfficialNav(pairId, date) {
@@ -367,9 +565,9 @@ export function getTrackerOfficialNavRecent(pairId, limit = 12) {
     .all(Number(pairId), n);
 }
 
-// ── 调度：21:30 / 23:30 / T+1 08:00（香港时间）─────────────────────────────
+// ── 调度：覆盖美股收盘与港股披露窗口（香港时间）──────────────────────────────
 
-const RUN_SLOTS = ['21:30', '23:30', '08:00'];
+const RUN_SLOTS = ['06:35', '08:00', '08:35', '20:35', '21:30', '23:30'];
 let schedulerTimer = null;
 let lastRunSlot = null;
 let runTaskFn = null;
@@ -382,8 +580,10 @@ function hkClock(now = Date.now()) {
 }
 
 function triggerOfficialNavRefresh() {
-  const task = () => refreshTrackerOfficialNav().then(r => {
-    if (r.written || r.failed) console.log(`[li-nav] 官方NAV ${r.written} 行写入, ${r.failed} 失败`);
+  const task = () => runTrackerCalibration().then(r => {
+    const written = (r.hk?.written || 0) + (r.us?.written || 0);
+    const failed = (r.hk?.failed || 0) + (r.us?.failed || 0);
+    if (written || failed) console.log(`[li-nav] 官方NAV校准 HK:${r.hk?.written || 0} / US:${r.us?.written || 0} 写入, ${failed} 失败`);
     if (r.errors?.length) console.log('[li-nav] ' + r.errors.slice(0, 3).join(' | '));
   });
   if (runTaskFn) {
@@ -397,7 +597,7 @@ function triggerOfficialNavRefresh() {
 export function startTrackerOfficialNavScheduler({ runTask } = {}) {
   if (runTask) runTaskFn = runTask;
   if (schedulerTimer) return;
-  // 启动后补一次（抓最近的增量，幂等），随后按香港时间三个时点触发
+  // 启动后补一次（抓最近的增量，幂等），随后按香港时间六个时点触发
   setTimeout(triggerOfficialNavRefresh, 45_000);
   schedulerTimer = setInterval(() => {
     const { date, hhmm } = hkClock();
@@ -405,7 +605,7 @@ export function startTrackerOfficialNavScheduler({ runTask } = {}) {
     lastRunSlot = `${date} ${hhmm}`;
     triggerOfficialNavRefresh();
   }, 60_000);
-  console.log('[li-nav] 官方NAV调度已启动（21:30 / 23:30 / T+1 08:00 HKT）');
+  console.log('[li-nav] 官方NAV校准调度已启动（06:35 / 08:00 / 08:35 / 20:35 / 21:30 / 23:30 HKT）');
 }
 
 export function stopTrackerOfficialNavScheduler() {

@@ -5,11 +5,9 @@
 //   /radar/symbol-dossiers   — 某 symbol 全部 dossier 按 channel 分组（详情）
 //   /radar/dossier-detail    — 单个 dossier 详情（含 confirmation/invalidation + 评估审计）
 //   /radar/kline             — V2-owned 日K线
-//   /radar/company-profile   — V2-owned 公司简介
 //   /radar/financial         — V2-owned 财务数据
 
 import { createRequestGuard } from './radar-loadguard.mjs';
-import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
 
 (function () {
   'use strict';
@@ -20,11 +18,14 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
 
   // === 状态 ===
   const state = {
-    tab: 'queue',          // 'queue'（今日研究队列）| 'archive'（档案库）
+    tab: 'multifactor',    // 'multifactor'（多因子精选）| 'queue'（事件候选）| 'archive'（档案库）| 'dismissed'
     market: '',
     search: '',
+    mfVariant: 'M0',
+    mfData: null,
+    mfRunning: false,
     items: [],             // 当前列表数据（queue items 或 archive symbols）
-    queueAsOf: null,       // 今日研究队列的 queue_as_of（{US,HK,CN}）
+    queueAsOf: null,       // 今日研究队列的 queue_as_of（{US,HK}）
     queueTotal: null,      // 候选池未截断总数（data.total，用于显示"显示 X / 总 Y"）
     queueBuckets: null,    // 各 bucket 的 {total, returned}（用于分桶计数显示）
     totalArchive: null,    // 档案库真实总数
@@ -44,6 +45,9 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
   const elSearch = $('dossierSearch');
   const elPanelTitle = $('panelTitle');
   const elPanelHint = $('panelHint');
+  const elMfVariantGroup = $('mfVariantGroup');
+  const elMfStatusStrip = $('mfStatusStrip');
+  const elMfRefreshBtn = $('mfRefreshBtn');
 
   // === 工具函数 ===
 
@@ -53,7 +57,7 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
     );
   }
 
-  const MARKET_LABELS = { US: '美股', HK: '港股', CN: 'A股' };
+  const MARKET_LABELS = { US: '美股', HK: '港股' };
   const DIRECTION_LABELS = { positive: '正面', negative: '负面', neutral: '中性' };
   const PRIORITY_LABELS = { high: '高优', medium: '中优', low: '低优' };
   const EVENT_TYPE_LABELS = {
@@ -244,14 +248,6 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
       '" data-symbol="' + esc(s.symbol) + '">恢复到候选池</button></div>').join('') + '</div>';
   }
 
-  // 公司简介（V2-owned API，返回 { ok, profile, as_of, source }）
-  async function fetchCompanyProfile(market, symbol) {
-    const resp = await fetch(`/radar/company-profile?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}`, { cache: 'no-store' });
-    if (!resp.ok) return null;
-    const json = await resp.json();
-    return json.ok ? json.profile : null;
-  }
-
   // 日K线（V2-owned API，从 radar_v2_bars 读取，返回 { ok, data: { bars, as_of, ... } }）
   async function fetchKline(market, symbol, days = 120) {
     const resp = await fetch(`/radar/kline?market=${encodeURIComponent(market)}&symbol=${encodeURIComponent(symbol)}&days=${days}`, { cache: 'no-store' });
@@ -315,8 +311,12 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
   };
 
   function formatPrice(p) {
-    if (p == null) return '—';
+    if (p == null || !Number.isFinite(Number(p))) return '—';
     return Number(p).toFixed(2);
+  }
+  function fmtPrice2(v) {
+    if (v == null || v === '' || !Number.isFinite(Number(v))) return '—';
+    return Number(v).toFixed(2);
   }
   function formatPct(p) {
     if (p == null) return '';
@@ -355,28 +355,35 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
     const direction = directionLabel(driver?.direction || s.latest_direction);
     const fact = driver ? driver.fact?.content || eventTypeLabel(driver.change_type)
       : s.latest_fact || eventTypeLabel(s.latest_change_type);
-    const category = BUCKET_LABELS[s.bucket] || ACTION_LABELS[s.summary?.action] || '观察';
-    const coverage = s.coverage;
-    const evidence = [category];
-    if (coverage?.channel_count != null) evidence.push(coverage.channel_count + ' 通道');
-    if (coverage?.score_stale) evidence.push('数据待更新');
+    const evidence = [];
+    if (s.quant_mf) {
+      if (s.quant_mf.covered) {
+        evidence.push('Quant #' + s.quant_mf.rank + ' · ' + (s.quant_mf.aboveMa100 ? '站稳 MA100' : '低于 MA100'));
+      } else if (s.quant_mf.reasonZh) {
+        evidence.push('量化未覆盖：' + s.quant_mf.reasonZh);
+      }
+    } else if (s.coverage?.channel_count != null) {
+      evidence.push(s.coverage.channel_count + ' 通道');
+    }
+    if (s.trade_plan && s.trade_plan.available) {
+      evidence.push('买区 ' + fmtPrice2(s.trade_plan.buyLow) + '–' + fmtPrice2(s.trade_plan.buyHigh));
+      evidence.push('止损 ' + fmtPrice2(s.trade_plan.stopLoss));
+      if (s.trade_plan.recommendedShares > 0) evidence.push('建议 ' + s.trade_plan.recommendedShares + ' 股');
+    } else if (Number.isFinite(s.excess20Pct)) {
+      evidence.push('近 20 日较大盘 ' + (s.excess20Pct > 0 ? '+' : '') + s.excess20Pct.toFixed(2) + 'pp');
+    }
+    if (s.coverage?.score_stale) evidence.push('数据待更新');
     if (s.eligibility?.common_equity_provisional) evidence.push('资产待审计');
-    if (s.bucket === 'cross_confirm' && s.fundamental_coverage === 'uncovered') evidence.push('基本面未覆盖');
-    if (s.reversal_evidence) evidence.push('正向证据：' + channelLabel(s.reversal_evidence.channel));
     if (s.summary?.conflict_detected) evidence.push('结论冲突');
+    if (!evidence.length) evidence.push(BUCKET_LABELS[s.bucket] || ACTION_LABELS[s.summary?.action] || '观察');
     const attrs = ' data-market="' + esc(s.market) + '" data-symbol="' + esc(s.symbol) + '"';
     const selected = state.selectedSymbol?.market === s.market && state.selectedSymbol?.symbol === s.symbol;
-    if (s.trade_plan && s.trade_plan.available) {
-      evidence.push('买区 ' + s.trade_plan.buyLow + '–' + s.trade_plan.buyHigh + ' · 止损 ' + s.trade_plan.stopLoss + ' · 建议 ' + s.trade_plan.recommendedShares + ' 股');
-    } else if (Number.isFinite(s.excess20Pct)) {
-      evidence.push('近 20 日较大盘 ' + (s.excess20Pct > 0 ? '+' : '') + s.excess20Pct.toFixed(2) + ' 个百分点');
-    }
     const when = formatTime(driver?.available_at || s.latest_available_at);
     return '<div class="radar-record' + (driver ? ' with-action' : '') + '">' +
       '<button type="button" class="symbol-card record-row' + (selected ? ' active' : '') + '" aria-current="' + selected + '"' + attrs + '>' +
         '<span class="record-identity"><strong>' + esc(s.name || s.symbol) + '</strong><small>' +
         esc(s.symbol + ' · ' + marketLabel(s.market)) + '</small></span>' +
-        '<span class="record-evidence"><strong title="' + esc(fact) + '">' + esc(readableFact(fact)) + '</strong><small>' +
+        '<span class="record-evidence"><strong class="radar-fact-line" title="' + esc(fact) + '">' + esc(readableFact(fact)) + '</strong><small>' +
         esc(evidence.join(' · ')) + '</small></span>' +
         '<span class="record-metric"><strong>' + (driver ? esc(s.composite_score ?? '待评分') : esc(direction)) +
         '</strong><small>' + (driver ? esc(direction) + ' · ' : '') + when + '</small></span></button>' +
@@ -385,7 +392,7 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
   }
 
   function recordHeader(isQueue) {
-    return '<div class="record-head"><span>标的</span><span>' + (isQueue ? '入池依据' : '最新证据') +
+    return '<div class="record-head"><span>标的</span><span>' + (isQueue ? '入池依据与量化复核' : '最新证据') +
       '</span><span>' + (isQueue ? '研究分 / 时间' : '方向 / 时间') + '</span>' +
       (isQueue ? '<span class="head-action">操作</span>' : '') + '</div>';
   }
@@ -394,22 +401,30 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
     const items = state.items;
     elCount.textContent = '已载入 ' + items.length + ' / ' + (state.queueTotal ?? items.length);
     const counts = new Map();
-    for (const item of items) counts.set(item.bucket,(counts.get(item.bucket) || 0) + 1);
-    const groups = [['all','全部',items.length]];
-    for (const [key,title] of Object.entries(BUCKET_LABELS)) {
-      if (counts.has(key) || key === queueCategory) groups.push([key,title,counts.get(key) || 0]);
+    let quantCount = 0;
+    for (const item of items) {
+      counts.set(item.bucket, (counts.get(item.bucket) || 0) + 1);
+      if (item.quant_mf?.covered) quantCount += 1;
     }
-    const filters = DashboardCollection.filters(groups,queueCategory,key => { queueCategory = key; renderQueueList(); });
+    const groups = [['all', '全部', items.length], ['quant_covered', '量化覆盖', quantCount]];
+    for (const [key, title] of Object.entries(BUCKET_LABELS)) {
+      if (counts.has(key) || key === queueCategory) groups.push([key, title, counts.get(key) || 0]);
+    }
+    const filters = DashboardCollection.filters(groups, queueCategory, key => { queueCategory = key; renderQueueList(); });
     const sheet = document.createElement('div');
     sheet.className = 'record-sheet queue-sheet';
-    const rows = queueCategory === 'all' ? items : items.filter(s => s.bucket === queueCategory);
+    const rows = queueCategory === 'all'
+      ? items
+      : queueCategory === 'quant_covered'
+        ? items.filter(s => s.quant_mf?.covered)
+        : items.filter(s => s.bucket === queueCategory);
     const empty = !items.length && !state.search.trim() ? '暂无符合准入条件的研究对象' : '当前筛选下没有候选';
     sheet.innerHTML = recordHeader(true) + (rows.length ? rows.map(renderSymbolCard).join('') : '<p class="collection-empty">'+empty+'</p>');
     elList.replaceChildren(filters);
-    if (queueCategory !== 'all') {
+    if (queueCategory !== 'all' && queueCategory !== 'quant_covered') {
       const hint = document.createElement('p'); hint.className = 'collection-note';
       const total = state.queueBuckets?.[queueCategory]?.total;
-      hint.textContent = BUCKET_HINTS[queueCategory] + (total != null ? ' · 本组已载入 ' + rows.length + ' / ' + total : '');
+      hint.textContent = (BUCKET_HINTS[queueCategory] || '') + (total != null ? ' · 本组已载入 ' + rows.length + ' / ' + total : '');
       elList.append(hint);
     }
     elList.append(sheet);
@@ -451,6 +466,8 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
     state.selectedSymbol = null;
     state.detailToken++;
     document.body.classList.remove('reading-dossier');
+    const pager = document.querySelector('.dossier-detail-panel .record-pager');
+    if (pager) pager.hidden = true;
     renderDetailEmpty();
   }
 
@@ -710,6 +727,7 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
     const tone = plan.executableNow ? 'positive'
       : (plan.status === 'out_of_zone' || plan.status === 'regime_wait') ? 'amber' : 'neutral';
     const refPrice = plan.livePrice != null ? plan.livePrice : plan.entryReference;
+    const refPriceInput = Number.isFinite(Number(refPrice)) ? Number(refPrice).toFixed(2) : '';
     const defaultShares = plan.recommendedShares > 0 ? plan.recommendedShares : '';
     const defaultFee = plan.estimatedFee != null ? plan.estimatedFee : 0;
 
@@ -724,17 +742,17 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
     h += '</div>';
 
     h += '<div class="rtp-metrics">';
-    h += '<div class="rtp-metric"><span class="rtp-k">建议买区（' + esc(plan.currency) + '）</span><strong class="rtp-v rtp-zone">' + esc(plan.buyLow) + ' – ' + esc(plan.buyHigh) + '</strong></div>';
-    h += '<div class="rtp-metric"><span class="rtp-k">止损保护位</span><strong class="rtp-v rtp-stop">' + esc(plan.stopLoss) + '</strong></div>';
+    h += '<div class="rtp-metric"><span class="rtp-k">建议买区（' + esc(plan.currency) + '）</span><strong class="rtp-v rtp-zone">' + esc(fmtPrice2(plan.buyLow)) + ' – ' + esc(fmtPrice2(plan.buyHigh)) + '</strong></div>';
+    h += '<div class="rtp-metric"><span class="rtp-k">止损保护位</span><strong class="rtp-v rtp-stop">' + esc(fmtPrice2(plan.stopLoss)) + '</strong></div>';
     h += '<div class="rtp-metric"><span class="rtp-k">建议股数</span><strong class="rtp-v">' + esc(plan.recommendedShares) + ' 股</strong></div>';
-    h += '<div class="rtp-metric"><span class="rtp-k">' + (plan.livePrice != null ? '实时参考价' : '收盘参考价') + ' / 复核位</span><strong class="rtp-v">' + esc(refPrice) + (plan.reassessment ? ' / ' + esc(plan.reassessment) : '') + '</strong></div>';
+    h += '<div class="rtp-metric"><span class="rtp-k">' + (plan.livePrice != null ? '实时参考价' : '收盘参考价') + ' / 复核位</span><strong class="rtp-v">' + esc(fmtPrice2(refPrice)) + (plan.reassessment ? ' / ' + esc(fmtPrice2(plan.reassessment)) : '') + '</strong></div>';
     h += '</div>';
 
     h += '<p class="rtp-note">' + esc(plan.statusReason || '') + (plan.sharesBasis ? '（' + esc(plan.sharesBasis) + '）' : '') + '</p>';
 
-    h += '<form class="rtp-buy-form" id="rtpBuyForm" data-market="' + esc(market) + '" data-symbol="' + esc(symbol) + '" data-stop="' + esc(plan.stopLoss) + '">';
+    h += '<form class="rtp-buy-form" id="rtpBuyForm" data-market="' + esc(market) + '" data-symbol="' + esc(symbol) + '" data-stop="' + esc(fmtPrice2(plan.stopLoss)) + '">';
     h += '<label class="rtp-field"><span>成交股数</span><input type="number" id="rtpShares" min="1" step="1" required value="' + esc(defaultShares) + '" placeholder="股数"></label>';
-    h += '<label class="rtp-field"><span>成交单价（' + esc(plan.currency) + '）</span><input type="number" id="rtpPrice" min="0.001" step="any" required value="' + esc(refPrice) + '"></label>';
+    h += '<label class="rtp-field"><span>成交单价（' + esc(plan.currency) + '）</span><input type="number" id="rtpPrice" min="0.001" step="any" required value="' + esc(refPriceInput) + '"></label>';
     h += '<label class="rtp-field"><span>估算费用</span><input type="number" id="rtpFee" min="0" step="any" value="' + esc(defaultFee) + '"></label>';
     h += '<button type="submit" class="detail-action-btn primary" id="rtpSubmitBuy">记录买入并归入持仓</button>';
     h += '</form>';
@@ -957,15 +975,17 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
       h += '</div>';
       // 数值行
       h += '<div class="sb-line sb-line-vals">';
-      const bonusVals = bonus.channels.map((ch) => {
-        const sign = ch.bonus >= 0 ? '+' : '';
+      const bonusVals = [];
+      bonus.channels.forEach((ch, idx) => {
+        const valText = Math.abs(ch.bonus).toFixed(1);
         const cls = ch.bonus >= 0 ? 'pos' : 'neg';
-        return '<span class="sb-val sb-val-bonus ' + cls + '" title="衰减' + ch.decay_weight.toFixed(2) + '">' + sign + ch.bonus.toFixed(1) + '</span>';
+        const prefix = idx > 0 ? '<span class="sb-op">' + (ch.bonus >= 0 ? '+' : '−') + '</span>' : (ch.bonus < 0 ? '−' : '');
+        bonusVals.push(prefix + '<span class="sb-val sb-val-bonus ' + cls + '" title="衰减' + ch.decay_weight.toFixed(2) + '">' + valText + '</span>');
       });
-      h += bonusVals.join('<span class="sb-op">+</span>');
+      h += bonusVals.join('');
       if (bonus.cross_confirm_bonus > 0) {
         h += '<span class="sb-op">+</span>';
-        h += '<span class="sb-val sb-val-bonus pos">+' + bonus.cross_confirm_bonus + '</span>';
+        h += '<span class="sb-val sb-val-bonus pos">' + bonus.cross_confirm_bonus + '</span>';
       }
       h += '</div>';
       h += '</div>'; // sb-group
@@ -999,13 +1019,19 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
   // 层1：公司概览（名称/行业/现价/市值/业务描述）
   // 公司概览（详情页置顶，不折叠）
   // 顺序：公司名称（第一重点）→ 股票代码 → 市场标志 → 行业标签 → 股价/涨跌幅 → LLM触发按钮 → 业务摘要
-  function renderCompanyOverview(market, symbol, name, price, pct, profile) {
+  function renderCompanyOverview(market, symbol, name, price, pct, profile, algo = null) {
     let h = '<div class="detail-section company-overview">';
     h += '<div class="overview-head">';
-    // 名称优先（第一重点）
-    h += '<span class="overview-name">' + esc(name || symbol) + '</span>';
-    h += '<span class="overview-code">' + esc(symbol) + '</span>';
+    // 名称优先（第一重点）；缺中文名时不重复显示两遍代码
+    const displayName = (name && name !== symbol) ? name : symbol;
+    h += '<span class="overview-name">' + esc(displayName) + '</span>';
+    if (displayName !== symbol) {
+      h += '<span class="overview-code">' + esc(symbol) + '</span>';
+    }
     h += '<span class="dossier-market">' + esc(marketLabel(market)) + '</span>';
+    if (algo && (algo.shortLabel || algo.label)) {
+      h += '<span class="rtp-algo-pill' + (algo.isFallback ? ' fallback' : ' primary') + '" title="' + esc(algo.reason || algo.label || '') + '">' + esc(algo.shortLabel || algo.label) + '</span>';
+    }
     if (profile && profile.industry) h += '<span class="overview-industry">[' + esc(profile.industry) + ']</span>';
     h += '</div>';
     h += '<div class="overview-price-row">';
@@ -1029,69 +1055,6 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
     if (hasProfileText) h += '</details>';
     h += '</div>';
     return h;
-  }
-
-  // 手动触发 LLM 生成公司简介的按钮 + 状态提示
-  function renderProfileTriggerButton(market, symbol, hasProfile) {
-    const label = hasProfile ? '重新生成公司简介' : '生成公司简介';
-    return '<div class="profile-trigger-area">' +
-      '<button class="profile-trigger-btn" data-market="' + esc(market) + '" data-symbol="' + esc(symbol) + '">' +
-      '<span class="profile-trigger-icon">📝</span>' + esc(label) +
-      '</button>' +
-      '<span class="profile-trigger-hint">基于 DeepSeek 生成，约 10-20 秒</span>' +
-    '</div>';
-  }
-
-  // 手动触发 LLM 生成公司简介
-  // hasProfile=true 时传 forceRefresh=1（"重新生成"），首次生成不传（走缓存）
-  async function triggerCompanyProfile(market, symbol, token, hasProfile) {
-    const btn = elDetail.querySelector('.profile-trigger-btn');
-    const hint = elDetail.querySelector('.profile-trigger-hint');
-    if (btn) { btn.disabled = true; btn.querySelector('.profile-trigger-icon').textContent = '⏳'; }
-    if (hint) hint.textContent = '正在生成…';
-    try {
-      const params = new URLSearchParams({ market, symbol });
-      if (hasProfile) params.set('forceRefresh', '1');
-      const resp = await fetch(
-        `/radar/company-profile?${params}`,
-        { method: 'POST' }
-      );
-      const json = await resp.json().catch(() => null);
-      if (!resp.ok || !json?.ok) {
-        throw new Error(describeCompanyProfileFailure(json, resp.status));
-      }
-      // 生成成功后重新渲染公司概览区域
-      if (state.detailToken !== token) return;
-      const profile = json.profile || json.data?.profile || null;
-      const slot = document.getElementById('companyOverviewTopSlot');
-      if (slot) {
-        // 保留 market/symbol/name/price/pct，从当前 detail 数据中获取
-        const data = state._lastDetailData;
-        if (data) {
-          slot.innerHTML = renderCompanyOverview(market, symbol, data.name, data.latest_price, data.latest_price_change_pct, profile) +
-            renderProfileTriggerButton(market, symbol, !!profile);
-          bindProfileTrigger(token);
-        }
-      }
-      if (hint) hint.textContent = '生成完成';
-    } catch (e) {
-      if (hint) hint.textContent = '生成失败: ' + (e.message || e);
-      if (btn) { btn.disabled = false; btn.querySelector('.profile-trigger-icon').textContent = '📝'; }
-    }
-  }
-
-  function bindProfileTrigger(token) {
-    const btn = elDetail.querySelector('.profile-trigger-btn');
-    if (btn) {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const market = btn.getAttribute('data-market');
-        const symbol = btn.getAttribute('data-symbol');
-        // 检测当前是否已有 profile（按钮文本含"重新生成"表示已有）
-        const hasProfile = btn.textContent.includes('重新生成');
-        triggerCompanyProfile(market, symbol, token, hasProfile);
-      });
-    }
   }
 
   // 层2：股价走势图占位（异步加载 ECharts）
@@ -1146,11 +1109,23 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
       }
     }
     events.sort((a, b) => (b.time || 0) - (a.time || 0));
-    const top = events.slice(0, 10);
+    const deduped = [];
+    const seen = new Map();
+    for (const ev of events) {
+      const key = ev.channel + '|' + ev.direction + '|' + readableFact(ev.summary);
+      if (seen.has(key)) {
+        seen.get(key).count += 1;
+      } else {
+        const item = { ...ev, summary: readableFact(ev.summary), count: 1 };
+        seen.set(key, item);
+        deduped.push(item);
+      }
+    }
+    const top = deduped.slice(0, 10);
     const totalCount = groups.reduce(
       (sum, g) => sum + (g.dossier_count != null ? g.dossier_count : g.dossiers.length), 0
     );
-    const titleSuffix = totalCount > top.length ? '（共 ' + totalCount + ' 条，显示最近 ' + top.length + '）' : '';
+    const titleSuffix = totalCount > top.length ? '（共 ' + totalCount + ' 条，已去重显示 ' + top.length + ' 类）' : '';
 
     let h = '<div class="detail-section">';
     h += '<div class="detail-section-title">关键事件时间线' + esc(titleSuffix) + '</div>';
@@ -1163,7 +1138,7 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
         h += '<span class="event-time">' + formatTime(e.time) + '</span>';
         h += '<span class="channel-badge ' + e.channel + '">' + esc(channelLabel(e.channel)) + '</span>';
         h += '<span class="dossier-direction ' + e.direction + '">' + esc(DIR_SHORT[e.direction] || e.direction) + '</span>';
-        h += '<span class="event-summary">' + esc(e.summary) + '</span>';
+        h += '<span class="event-summary">' + esc(e.summary) + (e.count > 1 ? '（近 ' + e.count + ' 次）' : '') + '</span>';
         h += '</div>';
       }
       h += '</div>';
@@ -1315,36 +1290,40 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
 
     let h = '';
 
-    // 层1：公司概览（置顶，不折叠）— 公司名称第一重点，其次代码、市场、行业
-    // 先渲染占位，异步加载 profile 后填充
+    // 候选池条目（bucket/score_stale 供首屏卡片与四问使用）
+    const queueItem = state.items.find(
+      (s) => s.market === market && s.symbol === symbol && s.admission_driver
+    ) || null;
+    const activePlan = data.trade_plan || (queueItem && queueItem.trade_plan) || null;
+    const algo = activePlan?.algorithm || null;
+
+    // 层1：公司概览 + 算法标签（置顶，不折叠）
     h += '<div id="companyOverviewTopSlot">' +
-      renderCompanyOverview(market, symbol, name, latest_price, latest_price_change_pct, null) +
-      renderProfileTriggerButton(market, symbol, false) +
+      renderCompanyOverview(market, symbol, name, latest_price, latest_price_change_pct, null, algo) +
     '</div>';
 
     // 资产审计入口（provisional 时显示，阶段 C 人工消化）
     h += renderAssetAuditBar(market, symbol, data.eligibility);
 
-    // 候选池条目（bucket/score_stale 供首屏卡片与四问使用）
-    const queueItem = state.items.find(
-      (s) => s.market === market && s.symbol === symbol && s.admission_driver
-    ) || null;
-
-    // 层1：决策卡片（候选类型 + 数据时间 + 冲突 + 研究排序，完整算式移入层3折叠）
-    h += renderSymbolSummary(summary, data.score_as_of, score_breakdown, queueItem);
+    // 若已接入多因子量化，直接展示三变体对照评估
+    if (activePlan?.quantMf?.covered) {
+      h += renderQuantAssessmentSection(market, activePlan.quantMf, state.mfData?.markets?.[market] || null);
+    }
 
     // C8：港美普通股直接交易计划（建议买区、止损位、建议股数、直接买入并自动归入持仓跟踪）
-    h += '<div id="radarTradePlanSlot">' + renderRadarTradePlan(market, symbol, data.trade_plan || (queueItem && queueItem.trade_plan) || null) + '</div>';
+    h += '<div id="radarTradePlanSlot">' + renderRadarTradePlan(market, symbol, activePlan) + '</div>';
 
-    // 层2：四问（为什么进入队列/已确认事实/下一步核验/什么会否定它）
-    // 候选池条目传入 queue item，Q1 用真正的准入驱动而非最新 dossier
+    // K线图（默认展开，紧跟交易计划下方）
+    h += '<div class="evidence-area">';
+    h += renderCollapsibleSection('klineSlot', '股价走势（日 K）', renderKlineSlot(), true);
+    h += '</div>';
+
+    // 事件/基本面补充证据（多通道摘要 + 四问 + 折叠证据）
+    h += renderSymbolSummary(summary, data.score_as_of, score_breakdown, queueItem);
     h += renderFourQuestions(groups, summary, latestFact, queueItem);
 
-    // 层3：折叠证据区（评分算式、K线、财务、通道矩阵、事件时间线）
-    // 审计修正（UI 瘦身）：完整评分算式与通道矩阵默认折叠，降低首屏信息密度
     h += '<div class="evidence-area">';
     h += renderCollapsibleSection('scoreBreakdown', '评分构成（研究排序算式）', renderScoreBreakdown(score_breakdown), false);
-    h += renderCollapsibleSection('klineSlot', '股价走势', renderKlineSlot(), false);
     h += '<div id="financialSlot">' +
       renderCollapsibleSection('financialHighlight', '财务亮点',
         '<div class="observation-empty">正在读取财务数据…</div>', false) +
@@ -1363,26 +1342,12 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
 
     elDetail.innerHTML = h;
 
-    // 绑定 LLM 触发按钮
-    bindProfileTrigger(token);
-
     // 绑定资产审计按钮（阶段 C）
     bindAssetAudit(token);
 
     // 绑定直接交易计划与"加入股票监控"按钮
     bindRadarTradePlan(market, symbol, token);
     bindStockWatch();
-
-    // 异步加载公司简介（防串台：token 不匹配则丢弃）
-    fetchCompanyProfile(market, symbol).then((profile) => {
-      if (state.detailToken !== token) return;
-      const slot = document.getElementById('companyOverviewTopSlot');
-      if (slot) {
-        slot.innerHTML = renderCompanyOverview(market, symbol, name, latest_price, latest_price_change_pct, profile) +
-          renderProfileTriggerButton(market, symbol, !!profile);
-        bindProfileTrigger(token);
-      }
-    }).catch(() => {});
 
     // 异步加载 K 线图
     loadKlineIntoSlot(market, symbol, token);
@@ -1417,9 +1382,20 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
   const KLINE_MIN_BARS = 20;
   const KLINE_REQUEST_DAYS = 120;
   let v2KlineChart = null;
+  let v2KlineResizeObserver = null;
+  function disposeKlineChart() {
+    if (v2KlineResizeObserver) {
+      v2KlineResizeObserver.disconnect();
+      v2KlineResizeObserver = null;
+    }
+    if (v2KlineChart) {
+      v2KlineChart.dispose();
+      v2KlineChart = null;
+    }
+  }
   function renderKlineChart(body, bars, token) {
     if (state.detailToken !== token) return; // 防串台
-    if (v2KlineChart) { v2KlineChart.dispose(); v2KlineChart = null; }
+    disposeKlineChart();
     body.innerHTML = '<div class="kline-host"></div>';
     const host = body.querySelector('.kline-host');
     // eslint-disable-next-line no-undef
@@ -1448,13 +1424,20 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
         { name: '成交量', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: volumes, barMaxWidth: 8 }
       ]
     });
+    if (window.ResizeObserver) {
+      v2KlineResizeObserver = new ResizeObserver(() => {
+        requestAnimationFrame(() => { if (v2KlineChart) v2KlineChart.resize(); });
+      });
+      v2KlineResizeObserver.observe(host);
+    }
+    setTimeout(() => { if (v2KlineChart && state.detailToken === token) v2KlineChart.resize(); }, 60);
   }
   function loadKlineIntoSlot(market, symbol, token) {
     const details = document.getElementById('klineSlot');
     if (!details) return;
     const body = details.querySelector('.evidence-body');
     if (!body) return;
-    if (v2KlineChart) { v2KlineChart.dispose(); v2KlineChart = null; }
+    disposeKlineChart();
     let loading = false;
     async function showChart() {
       if (!details.open || loading || state.detailToken !== token) return;
@@ -1507,6 +1490,306 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
 
   // === 交互 ===
 
+  async function fetchMultifactorSummary() {
+    const resp = await fetch('/quant/mf-summary', { cache: 'no-store' });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    return resp.json();
+  }
+
+  async function fetchTradePlanOnly(market, symbol) {
+    const resp = await fetch('/radar/trade-plan?market=' + encodeURIComponent(market) + '&symbol=' + encodeURIComponent(symbol), { cache: 'no-store' });
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    return json.ok ? json.data : null;
+  }
+
+  function findMfSymbolEval(market, symbol) {
+    const mData = state.mfData?.markets?.[market];
+    if (!mData) return null;
+    const l = (mData.leaderboard || []).find(x => x.symbol === symbol);
+    if (l) return { mData, item: l, source: 'leaderboard' };
+    const w = (mData.watchlistEval || []).find(x => x.symbol === symbol);
+    if (w) return { mData, item: w, source: 'watchlist' };
+    const vObj = mData.variants?.[state.mfVariant] || {};
+    for (const arr of [vObj.sells, vObj.buys, vObj.holds]) {
+      const hit = (arr || []).find(x => x.symbol === symbol);
+      if (hit) return { mData, item: hit, source: 'variant' };
+    }
+    return { mData, item: null, source: null };
+  }
+
+  function mfActionBadge(action) {
+    const map = { BUY: ['买入', 'bull'], SELL: ['卖出', 'bear'], HOLD: ['持有', 'watch'], WAIT: ['观察', 'neutral'] };
+    const [label, cls] = map[action] || [action || '—', 'neutral'];
+    return '<span class="mf-action-pill ' + cls + '">' + esc(label) + '</span>';
+  }
+
+  function renderQuantAssessmentSection(market, q, mData = null) {
+    if (!q) return '';
+    const nScored = q.nScored ?? mData?.nScored ?? '—';
+    const sched = q.scheduledRebalance ?? mData?.scheduledRebalance;
+    const barsLeft = q.barsUntilRebalance ?? mData?.barsUntilRebalance ?? '—';
+    const above = q.aboveMa100 ?? q.above_ma100;
+    const ccPct = q.ccassPct ?? q.ccass_pct;
+    const ccD20 = q.ccassD20 ?? q.ccass_d20;
+    const rsi6 = q.rsi6Ref ?? q.rsi6;
+    const actionLabel = (a) => ({ BUY: '买入', SELL: '卖出', HOLD: '持有', WAIT: '观察' }[a] || a || '—');
+    const actionTone = (a) => (a === 'BUY' ? 'bull' : a === 'SELL' ? 'bear' : a === 'HOLD' ? 'watch' : 'neutral');
+
+    let h = '<section class="quant-assess-section" aria-label="多因子量化评估">';
+    h += '<div class="quant-meta-strip">';
+    h += '<span>截面排名 <b>#' + esc(q.rank ?? '—') + '/' + esc(nScored) + '</b></span>';
+    h += '<span>合成得分 <b>' + (q.score != null ? (q.score >= 0 ? '+' : '') + Number(q.score).toFixed(3) : '—') + '</b></span>';
+    h += '<span>MA100 <b class="' + (above ? 'tone-ok' : 'tone-warn') + '">' + (above ? '站稳' : '未站稳') + '</b></span>';
+    h += '<span>调仓节奏 <b>' + (sched ? '今日调仓日' : '距调仓 ' + esc(barsLeft) + ' 交易日') + '</b></span>';
+    if (market === 'HK' && ccPct != null) {
+      h += '<span>南向CCASS <b>' + Number(ccPct).toFixed(2) + '% (' + (ccD20 >= 0 ? '+' : '') + Number(ccD20 || 0).toFixed(2) + 'pp)</b></span>';
+    }
+    if (rsi6 != null) {
+      h += '<span>RSI6(参考) <b>' + Number(rsi6).toFixed(1) + '</b></span>';
+    }
+    h += '</div>';
+
+    const vars = q.variants || {};
+    const vMeta = [['M0', 'M0 纯因子 (主策略)'], ['M1', 'M1 大盘门控'], ['M2', 'M2 宏观仓控']];
+    if (Object.keys(vars).length) {
+      const actions = vMeta.map(([vk]) => vars[vk]?.action || 'WAIT');
+      const allAgree = actions.every(a => a === actions[0]);
+      const cardsHtml = '<div class="quant-var-grid">' + vMeta.map(([vk, vn]) => {
+        const vv = vars[vk] || {};
+        const act = vv.action || 'WAIT';
+        const extra = vk === 'M2' && vv.macro_scale != null ? ' · ' + Number(vv.macro_scale).toFixed(2) + 'x' : (vk === 'M1' && vv.gate_open != null ? (vv.gate_open ? ' · 门控开' : ' · 门控关') : '');
+        const why = vv.reasonZh || vv.reason || '—';
+        return '<div class="quant-var-card"><div class="quant-var-k">' + esc(vn) + '</div><div class="quant-var-v"><span class="quant-action-pill ' + actionTone(act) + '">' + esc(actionLabel(act)) + esc(extra) + '</span></div><div class="quant-var-r">' + esc(why) + '</div></div>';
+      }).join('') + '</div>';
+      if (allAgree) {
+        const m0 = vars.M0 || {};
+        const m1 = vars.M1 || {};
+        const m2 = vars.M2 || {};
+        const act = actions[0];
+        const gateNote = [
+          m1.gate_open != null ? ('M1 门控' + (m1.gate_open ? '开' : '关')) : '',
+          m2.macro_scale != null ? ('M2 ' + Number(m2.macro_scale).toFixed(2) + 'x') : '',
+        ].filter(Boolean).join(' · ');
+        h += '<details class="quant-consensus-details"><summary class="quant-consensus-bar">';
+        h += '<span class="quant-consensus-label">M0 / M1 / M2 一致</span>';
+        h += '<span class="quant-action-pill ' + actionTone(act) + '">' + esc(actionLabel(act)) + '</span>';
+        h += '<span class="quant-consensus-reason">' + esc(m0.reasonZh || m0.reason || '—') + '</span>';
+        if (gateNote) h += '<span class="quant-consensus-extra">' + esc(gateNote) + '</span>';
+        h += '</summary>' + cardsHtml + '</details>';
+      } else {
+        h += cardsHtml;
+      }
+    }
+    h += '</section>';
+    return h;
+  }
+
+  function renderMfStatusStrip(markets, data) {
+    if (!elMfStatusStrip) return;
+    if (state.tab !== 'multifactor') {
+      elMfStatusStrip.hidden = true;
+      elMfStatusStrip.innerHTML = '';
+      return;
+    }
+    elMfStatusStrip.hidden = false;
+    const parts = [];
+    for (const mkt of markets) {
+      const mData = data?.markets?.[mkt];
+      if (!mData) {
+        parts.push('<span class="mf-strip-item"><b>' + esc(marketLabel(mkt)) + '</b> 暂无数据</span>');
+        continue;
+      }
+      const rd = mData.regimeDetail || {};
+      const m1Open = Boolean(rd.m1_allow_entry);
+      const m2Scale = rd.m2_macro_scale != null ? Number(rd.m2_macro_scale).toFixed(2) + 'x' : '1.00x';
+      const reb = mData.scheduledRebalance ? '<b>今日调仓日</b>' : '距调仓 <b>' + esc(mData.barsUntilRebalance) + '</b> 日';
+      parts.push(
+        '<span class="mf-strip-item">' +
+          '<b>' + esc(marketLabel(mkt)) + '</b> ' + esc(mData.asofDate) + ' · ' + esc(mData.nScored) + '只 · ' + reb +
+          ' · <span class="' + (m1Open ? 'tone-ok' : 'tone-warn') + '">M1 ' + (m1Open ? '开' : '关') + '</span>' +
+          ' · <span>M2 ' + (rd.m2_allow_entry ? m2Scale : '观望') + '</span>' +
+          (rd.bench_close != null ? ' · 基准 ' + esc(rd.bench_close) + (rd.bench_ma200 != null ? '/MA200 ' + esc(rd.bench_ma200) : '') : '') +
+        '</span>'
+      );
+    }
+    elMfStatusStrip.innerHTML = parts.join('<span class="mf-strip-sep">|</span>');
+  }
+
+  function syncToolbarVisibility() {
+    const isMf = state.tab === 'multifactor';
+    if (elMfVariantGroup) elMfVariantGroup.hidden = !isMf;
+    if (elMfRefreshBtn) elMfRefreshBtn.hidden = !isMf;
+    if (elMfStatusStrip && !isMf) elMfStatusStrip.hidden = true;
+  }
+
+  function renderMfRecordRow(mkt, row, opts = {}) {
+    const selected = state.selectedSymbol?.market === mkt && state.selectedSymbol?.symbol === row.symbol;
+    const vKey = state.mfVariant;
+    const vv = row.variants?.[vKey] || {};
+    const act = opts.forceAction || vv.action || 'WAIT';
+    const reasonText = opts.forceReason || vv.reasonZh || vv.reason || (row.above_ma100 ? '趋势观察中' : '低于 MA100');
+    const buyLow = row.buy_low != null ? Number(row.buy_low).toFixed(2) : '—';
+    const buyHigh = row.buy_high != null ? Number(row.buy_high).toFixed(2) : '—';
+    const stopPx = row.stop_price != null ? Number(row.stop_price).toFixed(2) : '—';
+    const closePx = row.close != null ? Number(row.close).toFixed(2) : '—';
+
+    const tags = [];
+    if (row.in_position) tags.push('<span class="mf-tag">持仓</span>');
+    else if (row.in_watchlist) tags.push('<span class="mf-tag">自选</span>');
+    if (row.in_radar_queue) tags.push('<span class="mf-tag">事件共振</span>');
+
+    let subLine = '';
+    if (opts.signalKind === 'BUY') {
+      subLine = '<span class="mf-nowrap">买区 ' + buyLow + '–' + buyHigh + '</span> · <span class="mf-nowrap">止损 ' + stopPx + '</span> · <span class="mf-nowrap">建议 ' + esc(row.suggested_shares ?? 0) + ' 股 (' + esc(row.suggested_weight_pct ?? 0) + '%)</span>';
+    } else if (opts.signalKind === 'SELL') {
+      subLine = '<span class="mf-nowrap">现价 ' + closePx + '</span> · <span class="mf-nowrap">-18%止损 ' + stopPx + '</span> · <span class="mf-nowrap">持仓 ' + esc(row.shares ?? 0) + ' 股</span>';
+    } else {
+      subLine = '<span class="mf-nowrap">买区 ' + buyLow + '–' + buyHigh + '</span> · <span class="mf-nowrap">止损 ' + stopPx + '</span>';
+      if (mkt === 'HK' && row.ccass_pct != null) {
+        subLine += ' · <span class="mf-nowrap">南向 ' + Number(row.ccass_pct).toFixed(1) + '%' + (row.ccass_d20 != null ? ' (' + (row.ccass_d20 >= 0 ? '+' : '') + Number(row.ccass_d20).toFixed(2) + 'pp)' : '') + '</span>';
+      }
+    }
+
+    const scoreTxt = row.score != null ? (row.score >= 0 ? '+' : '') + Number(row.score).toFixed(2) : '—';
+    const rankPrefix = row.rank != null ? '#' + row.rank + ' ' : '';
+    const displayName = (row.name && row.name !== row.symbol) ? row.name : row.symbol;
+    const codePrefix = displayName !== row.symbol ? (row.symbol + ' · ') : '';
+    const maTxt = row.above_ma100 != null ? (row.above_ma100 ? '站稳 MA100' : '低于 MA100') : ('收盘 ' + closePx);
+    const maCls = row.above_ma100 === true ? 'tone-ok' : (row.above_ma100 === false ? 'tone-warn' : '');
+
+    return '<div class="radar-record">' +
+      '<button type="button" class="symbol-card record-row mf-row' + (selected ? ' active' : '') + '" aria-current="' + selected + '" data-market="' + esc(mkt) + '" data-symbol="' + esc(row.symbol) + '">' +
+        '<span class="record-identity"><strong>' + esc(rankPrefix + displayName) + '</strong><small>' + esc(codePrefix + marketLabel(mkt)) + (tags.length ? ' ' + tags.join(' ') : '') + '</small></span>' +
+        '<span class="record-evidence"><strong>' + mfActionBadge(act) + ' <span class="mf-reason-text">' + esc(reasonText) + '</span></strong><small>' + subLine + '</small></span>' +
+        '<span class="record-metric"><strong>' + esc(scoreTxt) + '</strong><small class="' + maCls + '">' + esc(maTxt) + '</small></span>' +
+      '</button></div>';
+  }
+
+  function renderMultifactorList() {
+    syncToolbarVisibility();
+    const data = state.mfData;
+    const markets = state.market ? [state.market] : ['US', 'HK'];
+    const vKey = state.mfVariant;
+    const qFilter = state.search.trim().toUpperCase();
+    const matchQuery = (item) => !qFilter
+      || String(item?.symbol || '').toUpperCase().includes(qFilter)
+      || String(item?.name || '').toUpperCase().includes(qFilter);
+
+    renderMfStatusStrip(markets, data);
+
+    const anyData = markets.some(m => data?.markets?.[m]);
+    if (!anyData) {
+      elList.innerHTML = '<div class="dossier-empty">暂无多因子盘后数据，请点击右上角「立即同步打分」生成。</div>';
+      elCount.textContent = '0';
+      return;
+    }
+
+    let html = '';
+    // 1. 次日 T+1 可执行信号分组（仅在有买卖触发时显示，避免空块占空间）
+    const actionItems = [];
+    for (const mkt of markets) {
+      const mData = data?.markets?.[mkt];
+      if (!mData) continue;
+      const vObj = mData.variants?.[vKey] || {};
+      for (const s of (vObj.sells || [])) {
+        if (matchQuery(s)) actionItems.push({ mkt, row: s, kind: 'SELL' });
+      }
+      for (const b of (vObj.buys || [])) {
+        if (matchQuery(b)) actionItems.push({ mkt, row: b, kind: 'BUY' });
+      }
+    }
+    if (actionItems.length) {
+      html += '<div class="mf-group-head"><span>次日 T+1 执行信号（' + esc(vKey) + '）</span><small>' + actionItems.length + ' 笔触发</small></div>';
+      html += '<div class="record-sheet mf-sheet">';
+      for (const it of actionItems) {
+        html += renderMfRecordRow(it.mkt, it.row, { signalKind: it.kind, forceAction: it.kind, forceReason: it.row.reasonZh || it.row.reason });
+      }
+      html += '</div>';
+    }
+
+    // 2. 美股 Top-10 / 港股 Top-8 多因子精选榜
+    let totalShown = actionItems.length;
+    for (const mkt of markets) {
+      const mData = data?.markets?.[mkt];
+      if (!mData) continue;
+      const lbRows = (mData.leaderboard || []).filter(matchQuery);
+      totalShown += lbRows.length;
+      const title = mkt === 'US' ? '美股主力 Top-10 精选（6 因子）' : '港股观察池 Top-8（3 因子 + 南向 CCASS）';
+      html += '<div class="mf-group-head"><span>' + title + '</span><small>' + esc(mData.asofDate) + ' · ' + lbRows.length + ' 只</small></div>';
+      if (!lbRows.length) {
+        html += '<div class="dossier-empty">当前搜索无匹配标的</div>';
+      } else {
+        html += '<div class="record-sheet mf-sheet">';
+        html += '<div class="record-head mf-head"><span>排名 / 代码</span><span>' + esc(vKey) + ' 结论与价位</span><span>得分 / 趋势</span></div>';
+        for (const row of lbRows) {
+          html += renderMfRecordRow(mkt, row);
+        }
+        html += '</div>';
+      }
+    }
+
+    elCount.textContent = '精选 ' + totalShown + ' 条';
+    $('listStatus').textContent = '';
+    elList.innerHTML = html;
+    refreshReportPager();
+  }
+
+  function renderMultifactorSymbolDetail(market, symbol, mfLookup, tradePlan, dossiersData, token) {
+    elDetail.className = 'dossier-detail';
+    const quantData = tradePlan?.quantMf || mfLookup?.item || null;
+    const mData = mfLookup?.mData || state.mfData?.markets?.[market] || null;
+    const algo = tradePlan?.algorithm || {
+      label: market === 'US' ? '美股 6 因子低频多因子 (Quant-MF-US · M0主策略)' : '港股 3 因子正交观察池 (Quant-MF-HK · M0主策略)',
+      shortLabel: market === 'US' ? 'Quant-MF-US (M0)' : 'Quant-MF-HK (观察池)',
+      isFallback: false,
+    };
+    elDetailHint.textContent = (mData?.asofDate || '') + (quantData?.rank != null ? ' · 截面 #' + quantData.rank : '');
+
+    const priceVal = tradePlan?.livePrice ?? tradePlan?.entryReference ?? quantData?.close ?? dossiersData?.latest_price ?? null;
+    const pctVal = dossiersData?.latest_price_change_pct ?? null;
+
+    const resolvedName = mfLookup?.item?.name || dossiersData?.name || quantData?.name || symbol;
+    let h = '<div id="companyOverviewTopSlot">' +
+      renderCompanyOverview(market, symbol, resolvedName, priceVal, pctVal, null, algo) +
+    '</div>';
+    if (quantData) {
+      h += renderQuantAssessmentSection(market, quantData, mData);
+    }
+    h += '<div id="radarTradePlanSlot">' + renderRadarTradePlan(market, symbol, tradePlan) + '</div>';
+    h += '<div class="evidence-area">';
+    h += renderCollapsibleSection('klineSlot', '股价走势（日 K）', renderKlineSlot(), true);
+    h += '</div>';
+    if (dossiersData && Array.isArray(dossiersData.groups) && dossiersData.groups.length > 0) {
+      h += renderFourQuestions(dossiersData.groups, dossiersData.summary, '', null);
+      h += '<div class="evidence-area">';
+      h += renderCollapsibleSection('channelMatrix', '事件与基本面通道矩阵', renderChannelMatrix(dossiersData.groups), false);
+      h += '</div>';
+    }
+    h += '<div class="detail-actions"><button class="detail-action-btn ghost-btn" type="button" id="openStock" data-market="' + esc(market) + '" data-symbol="' + esc(symbol) + '">仅加入自选观察（暂不买入）</button></div>';
+    elDetail.innerHTML = h;
+    bindRadarTradePlan(market, symbol, token);
+    bindStockWatch();
+    loadKlineIntoSlot(market, symbol, token);
+    elDetail.querySelectorAll('.matrix-drill-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleDossierDrill(btn);
+      });
+    });
+  }
+
+  function maybeAutoSelectFirst() {
+    if (!window.DashboardSplitView?.matches || state.selectedSymbol) return;
+    const firstCard = elList.querySelector('.symbol-card[data-market][data-symbol]');
+    if (!firstCard) return;
+    const { market, symbol } = firstCard.dataset;
+    if (market && symbol) {
+      document.body.classList.add('reading-dossier');
+      void selectSymbol(market, symbol).then(() => refreshReportPager());
+    }
+  }
+
   // 点击 symbol 展示按通道分组的全部 dossier
   async function selectSymbol(market, symbol) {
     state.selectedSymbol = { market, symbol };
@@ -1519,6 +1802,15 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
     });
     renderDetailEmpty('加载中...');
     try {
+      if (state.tab === 'multifactor') {
+        const [tradePlan, dossiersData] = await Promise.all([
+          fetchTradePlanOnly(market, symbol),
+          fetchSymbolDossiers(market, symbol).catch(() => null),
+        ]);
+        if (state.detailToken !== token) return;
+        renderMultifactorSymbolDetail(market, symbol, findMfSymbolEval(market, symbol), tradePlan, dossiersData, token);
+        return;
+      }
       const data = await fetchSymbolDossiers(market, symbol);
       if (state.detailToken !== token) return; // 被新选择覆盖
       renderSymbolDetail(data, token);
@@ -1551,8 +1843,19 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
       elList.querySelectorAll('.dismiss-btn').forEach(button => { button.disabled=true; });
     } else if (!appendArchive) elList.innerHTML = '<div class="dossier-empty">正在加载...</div>';
     try {
-      if (state.tab === 'queue') {
-        // 机会候选池：服务端分桶 API（搜索同样走服务端，覆盖整个候选池）
+      if (state.tab === 'multifactor') {
+        const data = await fetchMultifactorSummary();
+        if (!loadGuard.isLatest(reqId)) return;
+        state.mfData = data;
+        renderMultifactorList();
+        const usR = data?.markets?.US;
+        const hkR = data?.markets?.HK;
+        elStatus.textContent = (usR || hkR)
+          ? [usR ? `US ${usR.asofDate} (${usR.nScored}只)` : null, hkR ? `HK ${hkR.asofDate} (${hkR.nScored}只)` : null].filter(Boolean).join(' · ')
+          : '暂无多因子数据';
+        maybeAutoSelectFirst();
+      } else if (state.tab === 'queue') {
+        // 事件候选池：服务端分桶 API + 多因子复核结论
         const data = await fetchResearchQueue(state.market, state.search);
         if (!loadGuard.isLatest(reqId)) return;
         cachedQueue = false;
@@ -1561,6 +1864,7 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
         if (!document.body.classList.contains('reading-dossier') && state.selectedSymbol && !state.items.some(x => x.market === state.selectedSymbol.market && x.symbol === state.selectedSymbol.symbol)) {
           clearSelection();
         }
+        maybeAutoSelectFirst();
         const asOfText = formatQueueAsOf(state.queueAsOf);
         // 显示"显示 X / 总 Y"，让用户看到截断与池规模
         const totalText = state.queueTotal > state.items.length
@@ -1609,7 +1913,7 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
   function formatQueueAsOf(qa) {
     if (!qa) return '';
     const parts = [];
-    for (const m of ['US', 'HK', 'CN']) {
+    for (const m of ['US', 'HK']) {
       const info = qa[m];
       if (!info) continue;
       let text;
@@ -1632,12 +1936,6 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
   function switchTab(tab, search = '') {
     if (state.tab === tab) return;
     state.tab = tab;
-    const cn = document.querySelector('.market-btn[data-market="CN"]');
-    cn.hidden = tab === 'queue';
-    if (tab === 'queue' && state.market === 'CN') {
-      state.market = '';
-      document.querySelectorAll('.market-btn').forEach(btn => btn.classList.toggle('active', !btn.dataset.market));
-    }
     clearSelection();
     elSearch.value = search;
     state.search = search;
@@ -1647,17 +1945,17 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
       btn.setAttribute('aria-selected', String(btn.dataset.tab === tab));
     });
 
-    if (tab === 'queue') {
-      elPanelTitle.textContent = '机会候选池';
-      elPanelHint.textContent = '港美股自选外 · 价格信号与公司事件或基本面共同确认';
+    elPanelTitle.textContent = '机会雷达';
+    if (tab === 'multifactor') {
+      elPanelHint.textContent = '港美股低频多因子 · M0 主策略 + M1/M2 对照';
+    } else if (tab === 'queue') {
+      elPanelHint.textContent = '自选外事件/趋势异动 · 附多因子复核结论';
     } else if (tab === 'dismissed') {
-      elPanelTitle.textContent = '已隐藏标的';
       elPanelHint.textContent = '管理已标记"不感兴趣"的标的 · 可恢复到候选池';
     } else {
-      elPanelTitle.textContent = '档案库';
       elPanelHint.textContent = '按最新时间排序 · 每次加载 100 条，可继续加载全部历史档案';
     }
-
+    syncToolbarVisibility();
     loadAndRender();
   }
 
@@ -1668,16 +1966,61 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
-  // 市场筛选
+  // 市场筛选（统一作用于全部 Tab）
   document.querySelectorAll('.market-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.market-btn').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       state.market = btn.dataset.market;
       clearSelection();
-      loadAndRender();
+      if (state.tab === 'multifactor' && state.mfData) {
+        renderMultifactorList();
+        maybeAutoSelectFirst();
+      } else {
+        loadAndRender();
+      }
     });
   });
+
+  // 策略变体切换（M0 / M1 / M2）
+  if (elMfVariantGroup) {
+    elMfVariantGroup.querySelectorAll('[data-mf-var]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        elMfVariantGroup.querySelectorAll('[data-mf-var]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.mfVariant = btn.dataset.mfVar;
+        if (state.tab === 'multifactor') renderMultifactorList();
+      });
+    });
+  }
+
+  // 手动触发多因子同步打分
+  if (elMfRefreshBtn) {
+    elMfRefreshBtn.addEventListener('click', async () => {
+      state.mfRunning = true;
+      elMfRefreshBtn.disabled = true;
+      elMfRefreshBtn.textContent = '同步打分中…';
+      elStatus.textContent = '正在后台同步行情与 SEC 财报并计算多因子信号…';
+      try {
+        await fetch('/quant/mf-run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ markets: ['US', 'HK'] }),
+        });
+        setTimeout(() => {
+          state.mfRunning = false;
+          elMfRefreshBtn.disabled = false;
+          elMfRefreshBtn.textContent = '同步打分';
+          loadAndRender();
+        }, 8000);
+      } catch (e) {
+        state.mfRunning = false;
+        elMfRefreshBtn.disabled = false;
+        elMfRefreshBtn.textContent = '同步打分';
+        elStatus.textContent = '触发失败：' + e.message;
+      }
+    });
+  }
 
   // 搜索（输入防抖）：queue/archive 均为服务端搜索（覆盖全部数据），
   // dismissed 为已加载列表的本地过滤
@@ -1686,7 +2029,8 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
     state.search = elSearch.value;
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
-      if (state.tab === 'dismissed') renderList();
+      if (state.tab === 'multifactor') renderMultifactorList();
+      else if (state.tab === 'dismissed') renderList();
       else loadAndRender();
     }, 250);
   });
@@ -1742,8 +2086,9 @@ import { describeCompanyProfileFailure } from './radar-company-profile.mjs';
     }
   });
   // === 初始化 ===
-  elPanelTitle.textContent = '机会候选池';
-  elPanelHint.textContent = '港美股自选外 · 价格信号与公司事件或基本面共同确认';
+  elPanelTitle.textContent = '机会雷达';
+  elPanelHint.textContent = '港美股低频多因子 · M0 主策略 + M1/M2 对照';
+  syncToolbarVisibility();
   const initial = new URLSearchParams(location.search);
   if (initial.get('tab') === 'archive') {
     const market = initial.get('market') || '';

@@ -1,5 +1,5 @@
 (() => {
-  // On 部署环境 the boards and APIs share an HTTP/1.1 origin. Leave connections
+  // In production the boards and APIs share an HTTP/1.1 origin. Leave connections
   // available for the next document even when several API reads are stalled.
   const fetchNow = window.fetch.bind(window);
   const waiting = [];
@@ -42,7 +42,6 @@
     ['/assets/rsi6.html', 'RSI6 扫描器'],
     ['/radar', '机会雷达'],
     ['/macro', '宏观看板'],
-    ['/lab', '实验室'],
     ['/control', '控制中心'],
   ];
   const header = document.querySelector('.workspace-header');
@@ -68,7 +67,6 @@
     'M2 12h5l3-7 4 14 3-7h5',
     'M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 12l8-8',
     'M3 18h18M4 14l5-5 4 2 7-7',
-    'M9 3h6m-5 0v6l-6 10a1 1 0 0 0 1 2h14a1 1 0 0 0 1-2L14 9V3M7 15h10',
     'M3 7h7m4 0h7M3 17h11m4 0h3M10 4v6m6 4v6'
   ];
   const destinations = [['/', '工作台总览'], ...pages];

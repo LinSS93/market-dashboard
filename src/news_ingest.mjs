@@ -4,11 +4,12 @@
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { MARKET_DB_PATH } from './project_paths.mjs';
+import { fileURLToPath } from 'node:url';
 import { httpGet } from './quote.mjs';
 import { readControlNewsStorage } from './control_status_read.mjs';
 
-const DB_PATH = MARKET_DB_PATH;
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const DB_PATH = join(__dirname, 'data', 'market_data.db');
 mkdirSync(dirname(DB_PATH), { recursive: true });
 const HKEX_ROOT = 'https://www1.hkexnews.hk';
 const HKEX_FEED_ROOT = `${HKEX_ROOT}/ncms/json/eds`;
@@ -42,11 +43,10 @@ const SEC_RSS_FORMS = Object.freeze(['8-K', '6-K', '10-Q', '10-K', '20-F', '40-F
 const SOURCE_METADATA = Object.freeze([
   Object.freeze({ id: 'hkex_latest', label: '港交所最新公告', kind: 'official_disclosure', market: 'HK', required: true, enabled: true, pollIntervalMs: HKEX_POLL_INTERVAL_MS }),
   Object.freeze({ id: 'sec_edgar_rss', label: 'SEC EDGAR 最新披露', kind: 'official_disclosure', market: 'US', required: false, enabled: true, pollIntervalMs: OFFICIAL_POLL_INTERVAL_MS }),
-  Object.freeze({ id: 'cninfo_announcements', label: '巨潮资讯正式公告', kind: 'official_disclosure', market: 'CN', required: false, enabled: true, pollIntervalMs: OFFICIAL_POLL_INTERVAL_MS }),
-  Object.freeze({ id: 'sina_7x24', label: 'Sina 7x24', kind: 'media_quick_news', required: false, enabled: true, pollIntervalMs: MEDIA_POLL_INTERVAL_MS, filter: 'ticker_tagged_only' }),
-  Object.freeze({ id: 'cls_telegraph', label: 'CLS Telegraph', kind: 'media_quick_news', required: false, enabled: true, pollIntervalMs: MEDIA_POLL_INTERVAL_MS, filter: 'ticker_tagged_or_highlighted' }),
-  // Stock Titan：美股 per-ticker 新闻源，带 Rhea-AI 摘要，是 LLM 新闻解读的核心数据源
-  Object.freeze({ id: 'stocktitan', label: 'Stock Titan', kind: 'media_quick_news', market: 'US', required: false, enabled: true, pollIntervalMs: STOCKTITAN_POLL_INTERVAL_MS, mode: 'per_ticker' }),
+  Object.freeze({ id: 'cninfo_announcements', label: '巨潮资讯正式公告', kind: 'official_disclosure', market: 'CN', required: false, enabled: false, pollIntervalMs: OFFICIAL_POLL_INTERVAL_MS }),
+  Object.freeze({ id: 'sina_7x24', label: 'Sina 7x24', kind: 'media_quick_news', required: false, enabled: false, pollIntervalMs: MEDIA_POLL_INTERVAL_MS, filter: 'ticker_tagged_only' }),
+  Object.freeze({ id: 'cls_telegraph', label: 'CLS Telegraph', kind: 'media_quick_news', required: false, enabled: false, pollIntervalMs: MEDIA_POLL_INTERVAL_MS, filter: 'ticker_tagged_or_highlighted' }),
+  Object.freeze({ id: 'stocktitan', label: 'Stock Titan', kind: 'media_quick_news', market: 'US', required: false, enabled: false, pollIntervalMs: STOCKTITAN_POLL_INTERVAL_MS, mode: 'per_ticker' }),
 ]);
 
 const db = new Database(DB_PATH);
@@ -779,20 +779,17 @@ export function refreshStockTitanNews() {
 }
 
 export async function refreshNewsSources() {
-  // Serial official polling keeps the low-power deployment predictable. Media
-  // remains independent and cannot delay official evidence persistence.
+  // Serial official polling keeps the low-power deployment predictable.
+  // Only US (SEC EDGAR) and HK (HKEX) official disclosures are polled.
   const officialResults = [];
   officialResults.push(await refreshOfficialNews());
   officialResults.push(await refreshSecEdgarFilings());
-  officialResults.push(await refreshCninfoAnnouncements());
-  const mediaResults = await Promise.all([refreshSinaFinanceNews(), refreshClsTelegraph(), refreshStockTitanNews()]);
-  const results = [...officialResults, ...mediaResults];
   const official = officialResults.filter(result => result.ok);
   return {
     ok: official.length > 0,
-    degraded: results.some(result => !result.ok),
+    degraded: officialResults.some(result => !result.ok),
     fetchedAt: Date.now(),
-    sources: results,
+    sources: officialResults,
   };
 }
 
@@ -841,36 +838,18 @@ export function scheduleNewsIngestion({ runTask = null } = {}) {
       : task();
   };
   const runOfficial = async () => {
-    const cnClock = marketDate('Asia/Shanghai');
-    const completedDate = getSourceCursor.get('cninfo_complete_date')?.cursor_value || null;
-    const cninfoFull = cnClock.hour >= 17 && completedDate !== cnClock.date;
     const officialTasks = [
       ['hkex_latest', refreshOfficialNews],
       ['sec_edgar_rss', refreshSecEdgarFilings],
-      ['cninfo_announcements', () => refreshCninfoAnnouncements({ full: cninfoFull })],
     ];
     for (const [source, refresh] of officialTasks) {
       try { await scheduled(source, refresh); }
       catch (error) { console.log(`[news] ${source} unexpected=${error.message}`); }
     }
   };
-  const runMedia = () => Promise.all([
-    scheduled('sina_7x24', refreshSinaFinanceNews),
-    scheduled('cls_telegraph', refreshClsTelegraph),
-  ])
-    .then(() => {})
-    .catch(error => console.log(`[news] media unexpected=${error.message}`));
-  // Stock Titan 是 per-ticker 源，遍历 watchlist 每 ticker 请求，频率低于全局 media feed
-  const runStockTitan = () => Promise.resolve(scheduled('stocktitan', refreshStockTitanNews))
-    .then(() => {})
-    .catch(error => console.log(`[news] stocktitan unexpected=${error.message}`));
   runOfficial();
-  runMedia();
-  runStockTitan();
   const officialTimer = setInterval(runOfficial, OFFICIAL_POLL_INTERVAL_MS);
-  const mediaTimer = setInterval(runMedia, MEDIA_POLL_INTERVAL_MS);
-  const stockTitanTimer = setInterval(runStockTitan, STOCKTITAN_POLL_INTERVAL_MS);
-  return { stop: () => { clearInterval(officialTimer); clearInterval(mediaTimer); clearInterval(stockTitanTimer); } };
+  return { stop: () => { clearInterval(officialTimer); } };
 }
 
 // Kept intentionally small so parsing and identifier invariants can be checked

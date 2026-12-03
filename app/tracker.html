@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <script defer src="/assets/workspace-nav.js"></script>
-<title>杠杆 ETF 决策看板</title>
+<title>杠杆 ETF 追踪 · Market Dashboard</title>
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <link rel="stylesheet" href="shared.css">
 <link rel="stylesheet" href="workspace-theme.css">
 <link rel="stylesheet" href="tracker.css">
@@ -18,18 +19,16 @@
   </div>
 </header>
 
-<div id="globalIndexBar" class="global-index-bar" aria-label="全球大盘指数"></div>
-
 <div class="wrap">
   <div class="main-layout split-layout">
     <!-- 左：追踪列表（可滚动） -->
     <div class="list-panel split-list">
-      <div class="list-card" data-list-view="focus">
+      <div class="list-card">
         <div class="board-list-heading">
           <h2>ETF 溢折价看板</h2>
-          <div class="board-segment" aria-label="列表视图" role="group">
-            <button type="button" data-list-mode="focus" aria-pressed="true">浏览标的</button>
-            <button type="button" data-list-mode="table" aria-pressed="false">表格管理</button>
+          <div class="heading-actions">
+            <button class="btn ghost" id="toggleManageBtn" type="button" aria-pressed="false" onclick="toggleTrackerManageMode()">管理列表</button>
+            <button class="btn" type="button" id="toggleAddBtn" aria-expanded="false" aria-controls="addForm" onclick="toggleAdd()">+ 添加</button>
           </div>
         </div>
         <div class="toolbar">
@@ -41,14 +40,19 @@
           </div>
         <div class="list-tools">
           <input id="watchSearch" type="search" placeholder="搜索代码或名称" oninput="trackerReSort()" aria-label="搜索 ETF 或正股">
-          <select id="signalFilter" onchange="trackerReSort()" aria-label="按动作筛选">
+          <select id="sortSel" onchange="onTrackerSortChange()" aria-label="排序方式">
+            <option value="auto">智能优先</option>
+            <option value="prem_desc">溢价最高</option>
+            <option value="prem_asc">折价最深</option>
+            <option value="price_desc">现价高→低</option>
+            <option value="code_asc">代码 A→Z</option>
+            <option value="added">手动顺序</option>
+          </select>
+          <select id="signalFilter" onchange="trackerReSort()" aria-label="按动作筛选" hidden>
             <option value="all">全部动作</option><option value="entry">试仓 / 加仓</option><option value="hold">持有</option><option value="observe">观察</option><option value="risk">减仓 / 清仓 / 回避</option>
           </select>
           <span id="watchCount" class="list-count">…</span>
         </div>
-          <span class="toolbar-spacer"></span>
-          <button class="btn" type="button" id="toggleAddBtn" aria-expanded="false" aria-controls="addForm" onclick="toggleAdd()">+ 添加</button>
-          <input type="hidden" id="sortSel" value="auto">
         </div>
 
         <div id="addForm" class="card" hidden>
@@ -61,24 +65,14 @@
           <div class="fld">年化产品成本 %<input id="f_cost" type="number" min="0" step="0.01" placeholder="可留空" style="width:100px"></div>
           <div class="fld">标签<input id="f_label" placeholder="如 海力士2x"></div>
           <button class="btn" id="saveBtn" onclick="addPair(this)">保存</button>
-          <button class="btn ghost" onclick="toggleAdd()">取消</button>
+          <button class="btn ghost" type="button" onclick="toggleAdd()">取消</button>
           <div class="form-hint">系统会按 ETF 代码、市场和正股自动核对已收录的每日正向杠杆产品；暂未收录的产品仍可观察，但不会给出开仓动作。</div>
         </div>
 
         <div class="card-inner">
         <div class="board-loading" role="status">正在读取追踪组合…</div>
         <div id="instrumentBoard" class="instrument-board"></div>
-        <table class="management-table" id="trackerManagementTable" aria-label="杠杆 ETF管理表">
-          <thead><tr>
-            <th scope="col" data-field="name"><button class="sort-header" type="button" id="sortCode" onclick="cycleTrackerSort('code')">ETF / 正股 <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
-            <th scope="col" data-field="price"><button class="sort-header" type="button" id="sortPrice" onclick="cycleTrackerSort('price')">现价 <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
-            <th scope="col" data-field="prem"><button class="sort-header" type="button" id="sortPrem" onclick="cycleTrackerSort('prem')">估算折溢价 <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
-            <th scope="col" data-field="signal">当前动作</th>
-            <th scope="col" data-field="action">操作</th>
-          </tr></thead>
-          <tbody id="gridBody"></tbody>
-        </table>
-        <div id="empty" class="hint" style="padding:14px 0;display:none">还没有追踪项。点击「+ 添加追踪」加入一对 ETF 与正股。</div>
+        <div id="empty" class="hint" style="padding:14px 16px;display:none">还没有追踪项。点击「+ 添加」加入一对 ETF 与正股。</div>
         </div>
       </div>
     </div>
@@ -88,7 +82,12 @@
 
   <div id="detail" class="detail">
     <div class="detail-head board-detail-head">
-      <button class="back-btn" type="button" onclick="hideDetailPanel()">← 返回列表</button>
+      <div class="head-utility-row reading-utility">
+        <button class="back-btn" type="button" onclick="hideDetailPanel()">← 返回列表</button>
+        <div class="detail-head-actions">
+          <button type="button" class="btn ghost btn-inline-remove" id="d_remove_btn" hidden onclick="removeSelectedPair()">取消追踪</button>
+        </div>
+      </div>
       <!-- 三段式常驻标题栏：不论切到哪个 tab 都可见 -->
       <div id="d_head_idle" class="head-idle">
         <h2>— 选择追踪对查看详情 —</h2>
@@ -140,6 +139,31 @@
           <div class="kl-item"><div class="kl-k">数据时点</div><div class="kl-v" id="d_asof">—</div></div>
         </div>
       </section>
+      <section class="tracker-market-card tracker-calibration-card" id="d_calibration_card">
+        <div class="tracker-section-heading">
+          <span>折溢价校准</span>
+          <div class="cal-head-actions">
+            <small id="d_cal_meta">—</small>
+            <button type="button" class="btn ghost cal-sync-btn" id="btnCalibrateSync" onclick="triggerTrackerCalibration()">立即同步校准</button>
+          </div>
+        </div>
+        <div class="key-levels">
+          <div class="kl-item"><div class="kl-k">官方净值锚</div><div class="kl-v" id="d_cal_anchor">—</div></div>
+          <div class="kl-item"><div class="kl-k">正股收盘基准</div><div class="kl-v" id="d_cal_und">—</div></div>
+          <div class="kl-item"><div class="kl-k">日均漂移补偿</div><div class="kl-v" id="d_cal_drift">—</div></div>
+          <div class="kl-item"><div class="kl-k">历史估算误差</div><div class="kl-v" id="d_cal_err">—</div></div>
+        </div>
+        <details class="fold sub-fold"><summary>近期官方净值核对明细</summary><div class="fold-content" id="d_cal_table"><div class="hint">加载中…</div></div></details>
+        <details class="fold sub-fold"><summary>手动录入官方净值校准</summary><div class="fold-content">
+          <div class="cal-manual-form">
+            <label class="fld">日期<input id="calManualDate" type="date"></label>
+            <label class="fld">官方单位净值<input id="calManualNav" type="number" step="0.0001" min="0.0001" placeholder="如 10.8824"></label>
+            <label class="fld">官方折溢价 %（可选）<input id="calManualPrem" type="number" step="0.01" placeholder="留空自动反推"></label>
+            <button type="button" class="btn" id="btnCalManualSave" onclick="submitManualCalibration(this)">保存校准</button>
+          </div>
+          <div class="hint" style="margin-top:6px">用于披露延迟或未收录新 ETF 的即时基准校准；保存后将立即重建锚点并更新实时折溢价。</div>
+        </div></details>
+      </section>
       <details class="tracker-market-card history-distribution"><summary>收盘溢价分布</summary>
         <div class="tracker-section-heading"><small id="d_dist_meta">最近 90 天 · 只统计已收盘独立交易日</small></div>
         <div id="d_premium_dist" class="premium-dist-box"><div class="hint">加载中…</div></div>
@@ -163,26 +187,10 @@
   </div>
 </div>
 
-<dialog id="alertModal" class="modal" aria-label="提醒中心">
-  <div class="modal-box alert-center-box">
-    <button type="button" class="closeX" aria-label="关闭" onclick="closeAlertModal()">×</button>
-    <h2>本机浏览器通知</h2>
-    <p class="alert-center-lead">这里只管理当前浏览器的桌面通知权限。ETF 动作档位、Webhook 与通知文案统一在控制中心设置。</p>
-    <div class="alert-channel">
-      <div class="alert-channel-head"><span class="alert-channel-title">浏览器桌面通知</span><label class="switch"><input type="checkbox" id="browserChk" onchange="onBrowserToggle()"><span class="slider"></span></label></div>
-      <div id="browserStatusText" class="alert-channel-state off">读取权限中…</div>
-      <button id="browserGrantBtn" class="alert-inline-btn" type="button" onclick="enableNotify()">授权浏览器</button>
-    </div>
-    <p class="hint" style="margin-top:14px;line-height:1.6">浏览器提醒仅在本页保持打开时生效。<a href="/control#notification-settings">前往控制中心管理正式通知设置</a></p>
-  </div>
-</dialog>
-
 <script defer src="action-taxonomy.cjs"></script>
 <script defer src="market-thresholds.cjs"></script>
 <script defer src="dashboard-shared.js"></script>
-<script defer src="data-health-ui.js"></script>
 <script defer src="sortable-list.js"></script>
-<script defer src="notification-center.js"></script>
 <script defer src="tracker.js"></script>
 </body>
 </html>

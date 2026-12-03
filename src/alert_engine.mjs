@@ -477,7 +477,7 @@ export async function registerAlertRoutes(req, res, p, u, readBody) {
     if (req.method === 'POST') {
       const bodyStr=await readBody(req);let b;try{b=JSON.parse(bodyStr||'{}')}catch{b={}};
       const symbol=String(b.symbol||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
-      const row={ts:Date.now(),type:'stock',symbol_code:symbol,symbol,market:String(b.market||'US'),channel:String(b.channel||'browser'),signal:normSignal(b.signal),detail:String(b.detail||''),market_state:String(b.market_state||'')};
+      const row={ts:Date.now(),type:'stock',symbol_code:symbol,symbol,market:String(b.market||'US'),channel:String(b.channel||'browser'),signal:normStockSignal(b.signal),detail:String(b.detail||''),market_state:String(b.market_state||'')};
       if(!symbol||!row.signal){res.writeHead(400);return res.end('{"error":"symbol and signal required"}');}
       Object.assign(row,recordAlertAudit({...row,status:'sent'}));alertLog.push(row);if(alertLog.length>500)alertLog.splice(0,alertLog.length-500);
       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'});return res.end(JSON.stringify(row));
