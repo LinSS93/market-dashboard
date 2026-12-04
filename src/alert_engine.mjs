@@ -195,12 +195,53 @@ function webhookProvider(value) {
   if (host==='discord.com'||host==='discordapp.com') return 'discord';
   return 'generic';
 }
-function webhookPayload(value,text) {
+function webhookPayload(value,text,card) {
   const provider=webhookProvider(value);
-  if(provider==='feishu')return {provider,body:{msg_type:'text',content:{text}}};
+  if(provider==='feishu')return card
+    ? {provider,body:{msg_type:'interactive',card}}
+    : {provider,body:{msg_type:'text',content:{text}}};
   if(provider==='discord')return {provider,body:{content:String(text).slice(0,2000)}};
   if(provider==='slack')return {provider,body:{text}};
   return {provider,body:{text,source:'market-dashboard',timestamp:new Date().toISOString()}};
+}
+
+// ---------- 飞书消息卡片 ----------
+// 仅飞书渠道使用 interactive 卡片；Slack/Discord/通用 Webhook 继续发送纯文本（自定义模板只作用于这些渠道）。
+const SIGNAL_HEADER_TEMPLATES = Object.freeze({
+  OPEN:'green', ADD:'green', PROBE:'green',
+  REDUCE:'orange', TRIM:'orange',
+  CLOSE:'red', EXIT:'red', AVOID:'red',
+});
+function feishuFields(items) {
+  return items.filter(Boolean).map(([label, value]) => ({
+    is_short: true,
+    text: { tag: 'lark_md', content: `**${label}**\n${value}` },
+  }));
+}
+function feishuNote(content) {
+  return { tag: 'note', elements: [{ tag: 'plain_text', content }] };
+}
+function buildSignalCard(type, vars) {
+  const template = SIGNAL_HEADER_TEMPLATES[String(vars.signal || '').toUpperCase()] || 'grey';
+  const action = String(vars.action || '');
+  const actionValue = template === 'green' || template === 'red'
+    ? `<font color='${template}'>${action}</font>`
+    : `**${action}**`;
+  const nameValue = type === 'stock' && vars.name ? `${vars.name}（${vars.symbol}）` : String(vars.symbol || '');
+  const bodyLines = String(vars.detail || '')
+    .split('；')
+    .map(line => line.trim())
+    .filter(line => line && !/^动作：/.test(line))
+    .map(line => `• ${line}`)
+    .join('\n');
+  const elements = [{ tag: 'div', fields: feishuFields([['标的', nameValue], ['动作', actionValue]]) }];
+  if (bodyLines) elements.push({ tag: 'hr' }, { tag: 'div', text: { tag: 'lark_md', content: bodyLines } });
+  elements.push(feishuNote(`时间 ${vars.time || ''} · Market Dashboard`));
+  return {
+    config: { wide_screen_mode: true },
+    header: { template, title: { tag: 'plain_text', content: `${vars.title || ''} · ${action}` } },
+    elements,
+  };
 }
 function maskFeishuWebhook(value) {
   const checked = validateWebhook(value);
@@ -258,10 +299,10 @@ function pushFeishuOnce(checked, payload) {
 
 // C5 重试机制：瞬时错误（网络超时/5xx）重试 1 次，间隔 2 秒；永久错误（4xx/业务拒绝/配置错误）不重试。
 //   保留原 Promise resolve 语义（不 reject），保护 maybeAlert 中 fire-and-forget 调用不产生 unhandledRejection。
-function pushFeishu(text) {
+function pushFeishu(text, card) {
   const checked = validateWebhook(feishuWebhook);
   if(!checked.ok)return Promise.resolve({ok:false,error:feishuWebhook?'Webhook 配置无效':'尚未配置 Webhook'});
-  const payload=webhookPayload(checked.value,text);
+  const payload=webhookPayload(checked.value,text,card);
   const MAX_ATTEMPTS = 2;
   const RETRY_DELAY_MS = 2000;
   let attempt = 0;
@@ -290,18 +331,21 @@ function maybeAlert(type, key, symbol, rawSignal, detail, allowNotify = true, me
   if (!step.notify) return;
   const title = type === 'etf' ? '杠杆 ETF 追踪' : '股票监控';
   const templates = loadNotifyTemplates();
+  const action = alertSignalLabel(type, signal);
+  const time = new Date().toLocaleString('zh-CN', { hour12: false });
   const msg = renderNotifyTemplate(templates[type] || templates.stock, {
     title,
     name: meta.name || '',
     symbol,
-    action: alertSignalLabel(type, signal),
+    action,
     detail: detail || '',
-    time: new Date().toLocaleString('zh-CN', { hour12: false }),
+    time,
   });
+  const card = buildSignalCard(type, { title, name: meta.name || '', symbol, action, signal, detail: detail || '', time });
   const eventKey=[now,type,meta.symbol_code||symbol,meta.pair_id||'',signal,'server'].join('|');
   const webhookEnabled=moduleWebhookEnabled(module);
   const auditRow=recordAlertAudit({event_key:eventKey,ts:now,type,symbol_code:meta.symbol_code||symbol,pair_id:meta.pair_id,channel:webhookEnabled?'webhook':'server',signal,detail:detail||'',market_state:meta.market_state,status:webhookEnabled?'queued':'logged'});
-  if (webhookEnabled) pushFeishu(msg).then(result=>updateAlertAudit(auditRow.event_key,result.ok?'sent':'failed',result.error||null));
+  if (webhookEnabled) pushFeishu(msg, card).then(result=>updateAlertAudit(auditRow.event_key,result.ok?'sent':'failed',result.error||null));
   console.log(`[alert] ${type} ${symbol} -> ${signal} (webhook=${webhookEnabled}, ${detail || ''})`);
   alertState.set(key, { signal, ts: now });
   saveAlertState();
@@ -414,7 +458,16 @@ export async function registerAlertRoutes(req, res, p, u, readBody) {
         }
       }
       if (action === 'test') {
-        const result=await pushFeishu(`【市场看板测试】\nWebhook 提醒通道连接正常。\n时间：${new Date().toLocaleString('zh-CN',{hour12:false})}`);
+        const time=new Date().toLocaleString('zh-CN',{hour12:false});
+        const card={
+          config:{wide_screen_mode:true},
+          header:{template:'green',title:{tag:'plain_text',content:'Webhook 连接测试'}},
+          elements:[
+            {tag:'div',text:{tag:'lark_md',content:'Webhook 提醒通道连接正常。'}},
+            feishuNote(`时间 ${time} · Market Dashboard`),
+          ],
+        };
+        const result=await pushFeishu(`【市场看板测试】\nWebhook 提醒通道连接正常。\n时间：${time}`, card);
         res.writeHead(result.ok?200:502, { 'Content-Type':'application/json; charset=utf-8' });
         return res.end(JSON.stringify(result));
       }
@@ -562,7 +615,7 @@ function formatRadarCompactItem(item) {
  * 构造飞书用的简明盘后摘要。
  * 这是研究优先级通知，不改变候选池分数、准入或任何交易决策。
  */
-export function buildRadarDigestMessage(market, digestData, tiers) {
+function radarDigestView(market, digestData, tiers) {
   const risks = digestData?.risks || [];
   const crossConfirm = digestData?.crossConfirm || [];
   const newSignals = digestData?.newSignals || [];
@@ -571,20 +624,54 @@ export function buildRadarDigestMessage(market, digestData, tiers) {
   const showNew = selectedTiers.includes('new') && newSignals.length > 0;
   const showRisks = selectedTiers.includes('risk') && risks.length > 0;
   if (!showCrossConfirm && !showNew && !showRisks) return null;
-
-  const marketLabel = RADAR_MARKET_LABELS[market] || market;
+  return {
+    marketLabel: RADAR_MARKET_LABELS[market] || market,
+    risks, crossConfirm, newSignals, showCrossConfirm, showNew, showRisks,
+    priorityItems: showCrossConfirm ? crossConfirm.slice(0, RADAR_PRIORITY_ITEM_LIMIT) : [],
+  };
+}
+function buildRadarDigestText(view) {
   const lines = [
-    `【机会雷达｜${marketLabel}盘后】`,
-    `优先 ${showCrossConfirm ? crossConfirm.length : 0}｜风险 ${showRisks ? risks.length : 0}｜新变化 ${showNew ? newSignals.length : 0}`,
+    `【机会雷达｜${view.marketLabel}盘后】`,
+    `优先 ${view.showCrossConfirm ? view.crossConfirm.length : 0}｜风险 ${view.showRisks ? view.risks.length : 0}｜新变化 ${view.showNew ? view.newSignals.length : 0}`,
   ];
-  const priorityItems = showCrossConfirm ? crossConfirm.slice(0, RADAR_PRIORITY_ITEM_LIMIT) : [];
-  if (priorityItems.length > 0) {
-    lines.push(`优先：${formatRadarCompactItem(priorityItems[0])}`);
-    for (const item of priorityItems.slice(1)) lines.push(`      ${formatRadarCompactItem(item)}`);
+  if (view.priorityItems.length > 0) {
+    lines.push(`优先：${formatRadarCompactItem(view.priorityItems[0])}`);
+    for (const item of view.priorityItems.slice(1)) lines.push(`      ${formatRadarCompactItem(item)}`);
   }
-  if (showRisks) lines.push(`风险：${formatRadarCompactItem(risks[0])}`);
+  if (view.showRisks) lines.push(`风险：${formatRadarCompactItem(view.risks[0])}`);
   lines.push('查看：机会雷达 → 持续研究候选池');
   return lines.join('\n');
+}
+function buildRadarDigestCard(view) {
+  const elements = [{
+    tag: 'div',
+    fields: feishuFields([
+      ['优先', String(view.showCrossConfirm ? view.crossConfirm.length : 0)],
+      ['风险', String(view.showRisks ? view.risks.length : 0)],
+      ['新变化', String(view.showNew ? view.newSignals.length : 0)],
+    ]),
+  }];
+  if (view.priorityItems.length > 0) {
+    const content = view.priorityItems.map(item => `**${formatRadarCompactItem(item)}**`).join('\n');
+    elements.push({ tag: 'hr' }, { tag: 'div', text: { tag: 'lark_md', content } });
+  }
+  if (view.showRisks) {
+    elements.push({ tag: 'hr' }, {
+      tag: 'div',
+      text: { tag: 'lark_md', content: `<font color='red'>${formatRadarCompactItem(view.risks[0])}</font>` },
+    });
+  }
+  elements.push(feishuNote('查看：机会雷达 → 持续研究候选池'));
+  return {
+    config: { wide_screen_mode: true },
+    header: { template: 'blue', title: { tag: 'plain_text', content: `机会雷达 · ${view.marketLabel}盘后` } },
+    elements,
+  };
+}
+export function buildRadarDigestMessage(market, digestData, tiers) {
+  const view = radarDigestView(market, digestData, tiers);
+  return view ? buildRadarDigestText(view) : null;
 }
 
 /**
@@ -602,8 +689,10 @@ export async function sendRadarDigest(market, digestData) {
   if (risks.length === 0 && crossConfirm.length === 0 && newSignals.length === 0) return { ok: false, skipped: 'no-events' };
 
   const tiers = _getControlSettings().modules.radar_v2?.tiers || [];
-  const msg = buildRadarDigestMessage(market, { risks, crossConfirm, newSignals }, tiers);
-  if (!msg) return { ok: false, skipped: 'no-selected-tiers' };
+  const view = radarDigestView(market, { risks, crossConfirm, newSignals }, tiers);
+  if (!view) return { ok: false, skipped: 'no-selected-tiers' };
+  const msg = buildRadarDigestText(view);
+  const card = buildRadarDigestCard(view);
 
   const now = Date.now();
   const eventKey = [now, 'radar_v2', market, 'digest', 'server'].join('|');
@@ -614,7 +703,7 @@ export async function sendRadarDigest(market, digestData) {
     status: 'queued',
   });
 
-  const result = await pushFeishu(msg);
+  const result = await pushFeishu(msg, card);
   updateAlertAudit(auditRow.event_key, result.ok ? 'sent' : 'failed', result.error || null);
   console.log(`[radar_v2] ${market} digest 推送: ok=${result.ok} (crossConfirm=${crossConfirm.length}, new=${newSignals.length}, risks=${risks.length})`);
   return { ok: result.ok, error: result.error };
@@ -624,7 +713,7 @@ export async function sendRadarDigest(market, digestData) {
  * 机会雷达候选池质量周报推送（radar_weekly_report.mjs 构建文案）。
  * 门控/审计结构与 sendRadarDigest 完全一致（radar_v2 webhook 门控）。
  */
-export async function sendRadarWeeklyReport(message) {
+export async function sendRadarWeeklyReport(message, card) {
   if (!moduleWebhookEnabled('radar_v2')) return { ok: false, skipped: 'module-disabled' };
   if (!message) return { ok: false, skipped: 'no-message' };
 
@@ -637,7 +726,7 @@ export async function sendRadarWeeklyReport(message) {
     status: 'queued',
   });
 
-  const result = await pushFeishu(message);
+  const result = await pushFeishu(message, card);
   updateAlertAudit(auditRow.event_key, result.ok ? 'sent' : 'failed', result.error || null);
   console.log(`[radar_v2] weekly quality 推送: ok=${result.ok}`);
   return { ok: result.ok, error: result.error };

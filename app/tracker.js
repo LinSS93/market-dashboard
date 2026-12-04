@@ -94,7 +94,7 @@ function trackerPremiumState(x){
   const p=Number(x.premium);
   if(!Number.isFinite(p)) return {label:'暂未计算', tone:'neutral'};
   if(Math.abs(p)<0.5) return {label:'接近平价', tone:'neutral'};
-  return p<0 ? {label:'当前为折价', tone:'bull'} : {label:'当前为溢价', tone:'bear'};
+  return p<0 ? {label:'当前为折价', tone:'bear'} : {label:'当前为溢价', tone:'bull'};
 }
 // 分位口径徽标：官方收盘 NAV 反推 / 官方样本不足时的模型估算
 function premiumBasisLabel(basis){
@@ -125,7 +125,8 @@ function renderPremiumHero(x){
     big.textContent='—'; big.className='prem-big tone-neutral';
     state.textContent=x.underlying?'暂未计算':'未配置正股，无法计算溢价'; state.className='prem-state tone-neutral';
   } else {
-    big.textContent=trackerPremiumText(x); big.className='prem-big tone-'+prem.tone;
+    const p=Number(x.premium);
+    big.textContent=trackerPremiumText(x); big.className='prem-big tone-'+(p>0?'bull':p<0?'bear':'neutral');
     state.textContent=prem.label; state.className='prem-state tone-'+prem.tone;
   }
   let navLabel = 'NAV 质量 · ' + navQualityText(x) + (x.nav_sessions > 1 ? '（' + x.nav_sessions + ' 正股日）' : '');
@@ -294,7 +295,11 @@ async function loadTrackerCalibration(pairId){
       return;
     }
     const fmtPp=(v)=>v==null?'—':(Number(v)>=0?'+':'')+Number(v).toFixed(2)+'pp';
-    const fmtP=(v)=>v==null?'—':(Number(v)>=0?'+':'')+Number(v).toFixed(2)+'%';
+    const fmtP=(v)=>{
+      if(v==null) return '—';
+      const p=Number(v);
+      return '<span class="'+(p>0?'up':p<0?'down':'')+'">'+(p>=0?'+':'')+p.toFixed(2)+'%</span>';
+    };
     const rowsHtml=rows.map(r=>'<tr>'
       +'<td class="lc-mute">'+esc(r.date)+'</td>'
       +'<td class="lc-num">'+marketPrice(r.official_nav, j.etf_market)+'</td>'
@@ -385,6 +390,7 @@ async function loadPremiumDistribution(pairId){
     const color = j.verdict_color || '#8a9099';
     const s = j.stats || {};
     const fmtPct = (v) => v==null?'—':(v>=0?'+':'')+v.toFixed(2)+'%';
+    const fmtPctHtml = (v) => v==null?'—':'<span class="'+(v>0?'up':v<0?'down':'')+'">'+(v>=0?'+':'')+v.toFixed(2)+'%</span>';
     // 直方图容器（ECharts）；当前值/verdict/分位由溢价主区承载，此处不再重复
     const chartHtml = '<div id="d_premium_dist_chart" class="pd-chart"></div>';
     // 分位数统计网格（8 列）
@@ -393,7 +399,7 @@ async function loadPremiumDistribution(pairId){
       ['p50', s.p50], ['p75', s.p75], ['p90', s.p90], ['p95', s.p95],
     ];
     const statsHtml = '<div class="pd-stats">'
-      + statsArr.map(([k,v])=>'<div><span class="k">'+k+'</span><b>'+fmtPct(v)+'</b></div>').join('')
+      + statsArr.map(([k,v])=>'<div><span class="k">'+k+'</span><b>'+fmtPctHtml(v)+'</b></div>').join('')
       + '</div>';
     // 提示：口径与时点必须写清楚——这里分位是"上一交易日收盘"口径，不是盘中实时
     const first = j.first_date||'—';
@@ -401,7 +407,7 @@ async function loadPremiumDistribution(pairId){
     const hintHtml = '<div class="pd-hint">'
       + '口径：'+premiumBasisHint(j.basis)+' · 数据范围：'+first+' → '+last
       + ' · 剔除异常样本 '+Number(j.excluded_suspect||0)+' 条（|溢价|&gt;'+Number(j.suspect_threshold_abs||8)+'%）'
-      + ' · 均值 '+fmtPct(s.mean)+' · 标准差 '+(s.std==null?'—':s.std.toFixed(2)+'%')+' · '
+      + ' · 均值 '+fmtPctHtml(s.mean)+' · 标准差 '+(s.std==null?'—':s.std.toFixed(2)+'%')+' · '
       + '<span style="color:#1a9d5a">≤5%ile 历史低位折价</span> · <span style="color:#c9372c">≥95%ile 历史高位溢价</span>'
       + '</div>';
     preserveTrackerScroll(()=>{
@@ -715,7 +721,7 @@ function renderGrid(rawRows){
     const decision=trackerDecision(x);
     const prem = x.premium;
     const pTxt = prem==null ? "--" : (prem>0?"+":"") + prem.toFixed(2) + "%";
-    const pCls = prem==null ? "" : (prem < 0 ? "disc" : "prem");
+    const pCls = prem==null || prem===0 ? "" : (prem > 0 ? "up" : "down");
     const mkt = String(x.etf_market||'HK').toUpperCase();
     const executionHint = x.product_entry_eligible===false ? '暂未收录'
       : x.market_execution_status==='risk_pending_market_open' ? '待开盘处理'
@@ -730,8 +736,8 @@ function renderGrid(rawRows){
       code: x.etf + ' · ' + mktTag(mkt),
       name: x.etf_name || x.label || x.etf,
       value: pTxt,
+      valueTone: pCls,
       secondary: '现价 ' + marketPrice(x.etf_price, x.etf_market),
-      tone: pCls,
       stateLabel,
       note: noteText,
       group: prem == null ? 'unknown' : prem < 0 ? 'discount' : prem > 0 ? 'premium' : 'par',
@@ -891,8 +897,8 @@ async function loadDetail(id,opts={}){
     hPrem.className = 'head-chg';
   } else {
     hPrem.textContent = '溢价 ' + (prem>0?'+':'') + prem.toFixed(2) + '%';
-    // 溢价越高越危险：≥0 显示红色（down），<0 显示绿色（up）；与左侧列表/关键价位条语义一致
-    hPrem.className = 'head-chg ' + (prem < 0 ? 'up' : 'down');
+    // C11: 折溢价按数字正负着色，负数红、正数绿。
+    hPrem.className = 'head-chg ' + (prem > 0 ? 'up' : prem < 0 ? 'down' : '');
   }
   // 溢价主区：数值行 + 大数字 + NAV 质量 + 信号可信度
   $("d_price").textContent = marketPrice(x.etf_price,x.etf_market);

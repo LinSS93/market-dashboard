@@ -1677,7 +1677,7 @@ function renderGrid(raw, ana, ext){
     const st = raw[s], ai = ana[s];
     const price = (st && st.price != null) ? fmtPrice(st.price, mkt) : "--";
     const chg = (st && st.changePct != null) ? (st.changePct>=0?"+":"") + st.changePct.toFixed(2) + "%" : "--";
-    const chgCls = (st && st.changePct != null) ? (st.changePct>=0 ? "disc" : "prem") : "";
+    const chgCls = (st && st.changePct != null) ? (st.changePct > 0 ? "up" : st.changePct < 0 ? "down" : "") : "";
     const plan = activeProfileStrategy(ai);
     const eff = swingTier(ai) || {};
     const sig = eff.action;
@@ -2168,16 +2168,18 @@ function renderStockStudySummary(study,ai){
     relativeFast=ai?.relativeStrength?.rel20;
     relativeSlow=ai?.relativeStrength?.rel60;
   }
-  const relativeText=Number.isFinite(Number(relativeFast))
-    ? '相对强弱 '+Number(relativeFast).toFixed(1)+'%'+(Number.isFinite(Number(relativeSlow))?' / '+Number(relativeSlow).toFixed(1)+'%':'')
+  const relFast=Number(relativeFast),relSlow=Number(relativeSlow);
+  const relCls=v=>v>0?'up':v<0?'down':'';
+  const relativeHtml=Number.isFinite(relFast)
+    ? '相对强弱 <span class="'+relCls(relFast)+'">'+relFast.toFixed(1)+'%</span>'+(Number.isFinite(relSlow)?' / <span class="'+relCls(relSlow)+'">'+relSlow.toFixed(1)+'%</span>':'')
     : '相对强弱 —';
   const macdParams=studies.macd?.parameters||{};
   const items=[
-    `RSI${studies.rsi?.period||'—'} ${rsi!=null?rsi.toFixed(1):'—'}`,
-    `MACD ${macdParams.fast||'—'}/${macdParams.slow||'—'}/${macdParams.signal||'—'} ${macd!=null?(macd>=0?'+':'')+macd.toFixed(2):'—'}`,
-    volumeText,relativeText,
+    esc(`RSI${studies.rsi?.period||'—'} ${rsi!=null?rsi.toFixed(1):'—'}`),
+    esc(`MACD ${macdParams.fast||'—'}/${macdParams.slow||'—'}/${macdParams.signal||'—'} ${macd!=null?(macd>=0?'+':'')+macd.toFixed(2):'—'}`),
+    esc(volumeText),relativeHtml,
   ];
-  el.innerHTML=items.map(text=>'<span>'+esc(text)+'</span>').join('');
+  el.innerHTML=items.map(html=>'<span>'+html+'</span>').join('');
 }
 function stageLevelVisual(role,active){
   const base=role==='invalidate'?{color:'#e0483a',type:'solid'}

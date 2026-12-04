@@ -465,6 +465,7 @@ window.InstrumentBoard = (() => {
         metCell.className = 'record-metric';
         const metVal = document.createElement('strong');
         metVal.textContent = item.value;
+        if (item.valueTone) metVal.className = item.valueTone;
         const metSub = document.createElement('small');
         metSub.textContent = item.secondary;
         if (item.tone) metSub.className = item.tone;
@@ -482,6 +483,7 @@ window.InstrumentBoard = (() => {
           cell.className = 'record-' + role;
           const strong = document.createElement('strong'), small = document.createElement('small');
           strong.textContent = primary;
+          if (role === 'metric' && item.valueTone) strong.className = item.valueTone;
           small.textContent = secondary;
           if (role === 'metric' && item.tone) small.className = item.tone;
           cell.append(strong, small);

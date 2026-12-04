@@ -40,6 +40,39 @@ function buildAlertText(market, res) {
   return lines.join('\n');
 }
 
+function buildAlertCard(market, res) {
+  const m0 = res?.variants?.M0 || {};
+  const sells = m0.sells || [];
+  const buys = m0.buys || [];
+  if (!sells.length && !buys.length) return null;
+  const elements = [{
+    tag: 'div',
+    fields: [
+      ['日期', res.asof_date],
+      ['有效截面', `${res.n_scored} 只`],
+      ['模式', res.scheduled_rebalance ? '计划调仓日' : '盘后风控'],
+    ].map(([label, value]) => ({ is_short: true, text: { tag: 'lark_md', content: `**${label}**\n${value}` } })),
+  }];
+  if (sells.length) {
+    const content = sells.map(s =>
+      `<font color='red'>SELL ${s.symbol}</font>（${s.shares}股）\n${s.reason}｜现价 ${s.close} / 止损线 ${s.stop_price ?? '-'}`
+    ).join('\n\n');
+    elements.push({ tag: 'hr' }, { tag: 'div', text: { tag: 'lark_md', content } });
+  }
+  if (buys.length) {
+    const content = buys.map(b =>
+      `<font color='green'>BUY ${b.symbol}</font>（建议 ${b.suggested_shares} 股 / ${b.suggested_weight_pct}%）\nT+1 买区 [${b.buy_low}, ${b.buy_high}]｜-18% 止损 ${b.stop_price}`
+    ).join('\n\n');
+    elements.push({ tag: 'hr' }, { tag: 'div', text: { tag: 'lark_md', content } });
+  }
+  elements.push({ tag: 'note', elements: [{ tag: 'plain_text', content: 'Quant M0 · Market Dashboard' }] });
+  return {
+    config: { wide_screen_mode: true },
+    header: { template: 'blue', title: { tag: 'plain_text', content: `Quant 多因子 · ${market === 'US' ? '美股主力' : '港股观察池'}` } },
+    elements,
+  };
+}
+
 export function startQuantScheduler({ db, runTask, pushFeishu } = {}) {
   if (!db || typeof runTask !== 'function') return () => {};
   const quantRoot = process.env.QUANT_ROOT || 'D:\\Projects\\Quant';
@@ -83,7 +116,7 @@ export function startQuantScheduler({ db, runTask, pushFeishu } = {}) {
           if (readAppMeta(db, alertKey) !== sigStamp) {
             const text = buildAlertText(mkt, marketData);
             if (text) {
-              await pushFeishu(text);
+              await pushFeishu(text, buildAlertCard(mkt, marketData));
             }
             writeAppMeta(db, alertKey, sigStamp);
           }

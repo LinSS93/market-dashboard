@@ -65,6 +65,9 @@ a.brief-row:hover { background: #f5f7fc; }
 
 .loss { color: var(--ws-red); }
 .gain { color: var(--ws-green); }
+/* C11: 涨跌数字优先于卡片内的中性灰小字 */
+.brief-kpi .gain, .brief-row-sub .gain, .brief-row-side .gain, .brief-stat-box .gain { color: var(--ws-green); }
+.brief-kpi .loss, .brief-row-sub .loss, .brief-row-side .loss, .brief-stat-box .loss { color: var(--ws-red); }
 
 @media (max-width: 960px) {
   .brief-grid { grid-template-columns: 1fr; }

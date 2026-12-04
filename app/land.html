@@ -217,11 +217,18 @@ function renderStockBrief(snapshot, analysis, positionsRaw, watchlistRaw, fxStat
     ['持仓总市值', totalMvCny > 0 ? fmtRmb(totalMvCny) : (fxMissing ? '汇率缺失' : '空仓'), ''],
     ['浮动盈亏', totalCostCny > 0 ? `${pnlCny >= 0 ? '+' : ''}${fmtRmb(pnlCny)} (${fmtPct(pnlPct)})` : '—', pnlCny > 0 ? 'gain' : (pnlCny < 0 ? 'loss' : '')],
     ['今日建议信号', `${actionableList.length} 条`, actionableList.length ? 'gain' : ''],
-    ['自选涨跌', `${upCount} 涨 / ${downCount} 跌`, ''],
+    ['自选涨跌', (() => {
+      const node = document.createDocumentFragment();
+      node.append(el('b', 'gain', String(upCount)), ' 涨 / ', el('b', 'loss', String(downCount)), ' 跌');
+      return node;
+    })(), ''],
   ];
   for (const [k, v, cls] of kpis) {
     const box = el('div', 'brief-kpi');
-    box.append(el('span', '', k), el('strong', cls, v));
+    const val = el('strong', cls);
+    if (v instanceof Node) val.append(v);
+    else val.textContent = v;
+    box.append(el('span', '', k), val);
     kpiRoot.append(box);
   }
 
@@ -337,7 +344,9 @@ function renderRadarBrief(mfData) {
     main.append(top, el('div', 'brief-row-sub', subParts.join(' · ') || '多因子高分候选'));
 
     const side = el('div', 'brief-row-side');
-    side.append(el('strong', Number(r.score) >= 0 ? 'gain' : '', r.score != null ? `${Number(r.score) >= 0 ? '+' : ''}${Number(r.score).toFixed(2)}` : '—'));
+    const scoreNum = r.score == null ? null : Number(r.score);
+    const scoreValid = scoreNum != null && Number.isFinite(scoreNum);
+    side.append(el('strong', scoreValid ? (scoreNum > 0 ? 'gain' : scoreNum < 0 ? 'loss' : '') : '', scoreValid ? `${scoreNum > 0 ? '+' : ''}${scoreNum.toFixed(2)}` : '—'));
     side.append(el('small', '', r.close != null ? `收盘 ${fmtNum(r.close)}` : '—'));
     row.append(main, side);
     body.append(row);
@@ -383,10 +392,15 @@ function renderRsiBrief(rsiState) {
     const rsiVal = Number(r.rsi6);
     top.append(el('span', 'brief-pill ' + (rsiVal <= 15 ? 'danger' : 'warn'), `RSI6 ${Number.isFinite(rsiVal) ? rsiVal.toFixed(1) : '—'}`));
 
-    const subTxt = oversold.length
-      ? `现价 ${fmtNum(r.price)} · 5日 ${fmtPct(r.change5dPct)}`
-      : `${r.event || '超卖事件'} · ${r.asOfDate || ''}`;
-    main.append(top, el('div', 'brief-row-sub', subTxt));
+    const subEl = el('div', 'brief-row-sub');
+    if (oversold.length) {
+      const chg5 = Number(r.change5dPct);
+      const cls5 = Number.isFinite(chg5) ? (chg5 > 0 ? 'gain' : chg5 < 0 ? 'loss' : '') : '';
+      subEl.append(`现价 ${fmtNum(r.price)} · 5日 `, el('span', cls5, fmtPct(r.change5dPct)));
+    } else {
+      subEl.textContent = `${r.event || '超卖事件'} · ${r.asOfDate || ''}`;
+    }
+    main.append(top, subEl);
 
     const side = el('div', 'brief-row-side');
     const chg1d = r.change1dPct;
@@ -455,15 +469,22 @@ function renderScheduleAndMacroBrief(earningsRaw, obsRaw, marketsRaw, snapshot) 
   }
 
   const grid = el('div', 'brief-subgrid');
+  const breadthHint = (change) => {
+    if (change == null) return '50日均线上比例';
+    const node = el('small');
+    node.append('较前值 ', el('span', change > 0 ? 'gain' : change < 0 ? 'loss' : '', `${change >= 0 ? '+' : ''}${fmtNum(change, 1)}`));
+    return node;
+  };
   const boxes = [
     ['VIX 波动率', vix.vix != null ? fmtNum(vix.vix, 2) : '—', vix.level || '期权波动监测'],
     ['情绪指数', sent.value != null ? fmtNum(sent.value, 0) : '—', sent.rating || 'Fear & Greed'],
-    ['美股广度', bUS.value != null ? fmtNum(bUS.value, 1) : '—', bUS.change != null ? `较前值 ${bUS.change >= 0 ? '+' : ''}${fmtNum(bUS.change, 1)}` : '50日均线上比例'],
-    ['港股广度', bHK.value != null ? fmtNum(bHK.value, 1) : '—', bHK.change != null ? `较前值 ${bHK.change >= 0 ? '+' : ''}${fmtNum(bHK.change, 1)}` : '50日均线上比例'],
+    ['美股广度', bUS.value != null ? fmtNum(bUS.value, 1) : '—', breadthHint(bUS.change)],
+    ['港股广度', bHK.value != null ? fmtNum(bHK.value, 1) : '—', breadthHint(bHK.change)],
   ];
   for (const [label, val, hint] of boxes) {
     const box = el('div', 'brief-stat-box');
-    box.append(el('span', '', label), el('strong', '', val), el('small', '', hint));
+    box.append(el('span', '', label), el('strong', '', val));
+    box.append(hint instanceof Node ? hint : el('small', '', hint));
     grid.append(box);
   }
   const mRows = asList(marketsRaw);

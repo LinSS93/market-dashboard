@@ -1821,6 +1821,13 @@ body.workspace-app :is(.split-layout > div,.radar-layout > .panel,.table-wrap,.e
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+/* C11: 涨跌数字统一语义色 —— 负数/下跌红，正数/上涨绿；覆盖列表行的中性灰。 */
+.workspace-app .up { color: var(--ws-green); }
+.workspace-app .down { color: var(--ws-red); }
+.workspace-app .record-row .record-metric :is(strong, small).up { color: var(--ws-green); }
+.workspace-app .record-row .record-metric :is(strong, small).down { color: var(--ws-red); }
+.workspace-app .record-row .record-evidence small .up { color: var(--ws-green); }
+.workspace-app .record-row .record-evidence small .down { color: var(--ws-red); }
 .workspace-app:is(.stock-workspace, .tracker-workspace) .row-tag.held {
   display: inline-block;
   margin-left: 5px;

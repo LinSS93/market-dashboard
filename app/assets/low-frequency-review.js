@@ -12,6 +12,7 @@
   controls.append(market,period,refresh); panel.append(controls,output);
   const fmt = v => Number.isFinite(v) ? v.toFixed(2)+'%' : '待数据';
   const pp = v => Number.isFinite(v) ? v.toFixed(2)+' 个百分点' : '待数据';
+  const signCell = (text, value) => ({ text, cls: Number.isFinite(value) ? (value > 0 ? 'up' : value < 0 ? 'down' : '') : '' });
   const delta = (a,b) => Number.isFinite(a)&&Number.isFinite(b)?a-b:null;
   const states={filled:'模拟成交',missed:'离开买区',unobserved:'缺少执行报价',withdrawn:'信号撤回',
     pending:'等待报价',position:'模拟持仓不足',cash:'模拟现金不足',already_open:'已有模拟仓位'};
@@ -19,7 +20,7 @@
   function table(headings, rows) {
     const tbl=element('table'), head=tbl.createTHead().insertRow(), body=tbl.createTBody();
     for (const h of headings) head.append(element('th',h));
-    for (const row of rows) { const tr=body.insertRow(); for(const v of row) tr.append(element('td',v)); }
+    for (const row of rows) { const tr=body.insertRow(); for(const v of row) { const td=tr.insertCell(); if (v && typeof v === 'object') { td.textContent=v.text; td.className=v.cls||''; } else td.textContent=v; } }
     return tbl;
   }
   let seq=0;
@@ -42,9 +43,9 @@
       if(stock){
         output.append(element('p','模拟账户期初现金 '+Math.round(r.capital).toLocaleString()+' '+(r.market==='US'?'USD':'HKD')+'。按提示后三至五分钟内第一笔合格报价和原建议股数记账，买入须仍在原买区。'));
         if(last) output.append(table(['截至 '+last.day,'收益','组合超额','最大回撤'],[
-          ['信号组合（扣估算费用）',fmt(last.strategy),'—',fmt(r.drawdown)],
-          [r.benchmark,fmt(last.market),pp(delta(last.strategy,last.market)),fmt(r.marketDrawdown)],
-          ['期初自选等权持有',fmt(last.basket),pp(delta(last.strategy,last.basket)),fmt(r.basketDrawdown)]]));
+          ['信号组合（扣估算费用）',signCell(fmt(last.strategy),last.strategy),'—',fmt(r.drawdown)],
+          [r.benchmark,signCell(fmt(last.market),last.market),signCell(pp(delta(last.strategy,last.market)),delta(last.strategy,last.market)),fmt(r.marketDrawdown)],
+          ['期初自选等权持有',signCell(fmt(last.basket),last.basket),signCell(pp(delta(last.strategy,last.basket)),delta(last.strategy,last.basket)),fmt(r.basketDrawdown)]]));
         const count = action => r.orders.filter(o=>o.status==='filled' && action.includes(o.action)).length;
         output.append(element('p','模拟买入 '+count(['OPEN','ADD'])+' 笔 · 卖出 '+count(['REDUCE','CLOSE'])+' 笔 · 收盘最大回撤 '+fmt(r.drawdown)));
         if(r.coverage) {
@@ -62,7 +63,7 @@
           const rows=r.discoveries;
           const mean=k=>{const a=rows.map(x=>x[k]).filter(Number.isFinite);return a.length?a.reduce((x,y)=>x+y,0)/a.length:null;};
           output.append(element('p','发现 '+rows.length+' 只 · 相对大盘平均 '+pp(mean('marketExcess'))+'（'+rows.filter(x=>Number.isFinite(x.marketExcess)).length+' 只可比） · 相对自选 '+pp(mean('basketExcess'))+'（'+rows.filter(x=>Number.isFinite(x.basketExcess)).length+' 只可比）'));
-          output.append(table(['标的 / 起算日','涨跌幅','较大盘','较自选'],rows.map(x=>[x.symbol+' '+x.entry,fmt(x.returnPct),pp(x.marketExcess),pp(x.basketExcess)])));
+          output.append(table(['标的 / 起算日','涨跌幅','较大盘','较自选'],rows.map(x=>[x.symbol+' '+x.entry,signCell(fmt(x.returnPct),x.returnPct),signCell(pp(x.marketExcess),x.marketExcess),signCell(pp(x.basketExcess),x.basketExcess)])));
         } else output.append(element('p','本期尚无入选标的。'));
       }
       if(!last)output.append(element('p','等待观察期首个交易日收盘。'));

@@ -370,7 +370,8 @@ import { createRequestGuard } from './radar-loadguard.mjs';
       evidence.push('止损 ' + fmtPrice2(s.trade_plan.stopLoss));
       if (s.trade_plan.recommendedShares > 0) evidence.push('建议 ' + s.trade_plan.recommendedShares + ' 股');
     } else if (Number.isFinite(s.excess20Pct)) {
-      evidence.push('近 20 日较大盘 ' + (s.excess20Pct > 0 ? '+' : '') + s.excess20Pct.toFixed(2) + 'pp');
+      const cls = s.excess20Pct > 0 ? 'up' : s.excess20Pct < 0 ? 'down' : '';
+      evidence.push({ html: '近 20 日较大盘 <span class="' + cls + '">' + (s.excess20Pct > 0 ? '+' : '') + s.excess20Pct.toFixed(2) + 'pp</span>' });
     }
     if (s.coverage?.score_stale) evidence.push('数据待更新');
     if (s.eligibility?.common_equity_provisional) evidence.push('资产待审计');
@@ -384,7 +385,7 @@ import { createRequestGuard } from './radar-loadguard.mjs';
         '<span class="record-identity"><strong>' + esc(s.name || s.symbol) + '</strong><small>' +
         esc(s.symbol + ' · ' + marketLabel(s.market)) + '</small></span>' +
         '<span class="record-evidence"><strong class="radar-fact-line" title="' + esc(fact) + '">' + esc(readableFact(fact)) + '</strong><small>' +
-        esc(evidence.join(' · ')) + '</small></span>' +
+        evidence.map(e => typeof e === 'string' ? esc(e) : e.html).join(' · ') + '</small></span>' +
         '<span class="record-metric"><strong>' + (driver ? esc(s.composite_score ?? '待评分') : esc(direction)) +
         '</strong><small>' + (driver ? esc(direction) + ' · ' : '') + when + '</small></span></button>' +
         (driver ? '<button type="button" class="dismiss-btn record-action"' + attrs + (cachedQueue ? ' disabled' : '') +

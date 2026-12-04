@@ -162,12 +162,9 @@ export function buildWeeklyQualityReport({ weekEnd, nowMs } = {}) {
   return report;
 }
 
-/** 飞书文案（纯函数） */
-export function buildWeeklyMessage(report) {
-  const o = report.overall;
-  if (!o || o.n === 0) return null;
-  const bucketLine = (s) => s == null ? '—' : (s >= 0 ? '+' : '') + (s * 100).toFixed(1) + '%';
-  const pctText = (v) => v == null ? '—' : Math.round(v * 100) + '%';
+const bucketLine = (s) => s == null ? '—' : (s >= 0 ? '+' : '') + (s * 100).toFixed(1) + '%';
+const pctText = (v) => v == null ? '—' : Math.round(v * 100) + '%';
+function weeklyRows(report) {
   const marketLine = MARKETS.filter(m => report.byMarket[m]).map(m => {
     const s = report.byMarket[m];
     return `${m} n=${s.n} er5d ${bucketLine(s.er5_mean)} 胜率${pctText(s.er5_winrate)}`;
@@ -176,6 +173,14 @@ export function buildWeeklyMessage(report) {
     const s = report.byTier[t];
     return `${t} n=${s.n} er5d ${bucketLine(s.er5_mean)}`;
   }).join(' ｜ ');
+  return { marketLine, tierLine };
+}
+
+/** 飞书文案（纯函数） */
+export function buildWeeklyMessage(report) {
+  const o = report.overall;
+  if (!o || o.n === 0) return null;
+  const { marketLine, tierLine } = weeklyRows(report);
   const lines = [
     `【机会雷达｜候选池质量周报】${report.week_start} ~ ${report.week_end}`,
     `样本：n=${o.n}（5日成熟 ${o.n5} / 20日成熟 ${o.n20}）｜口径：每日 top50，entry=信号次日开盘`,
@@ -190,6 +195,40 @@ export function buildWeeklyMessage(report) {
   if (report.sample_warning) lines.push(`注：样本不足 ${MIN_SAMPLES}，仅供参考`);
   lines.push('基准：US=QQQ HK=02800 CN=000300');
   return lines.join('\n');
+}
+
+/** 飞书卡片（纯函数） */
+export function buildWeeklyCard(report) {
+  const o = report.overall;
+  if (!o || o.n === 0) return null;
+  const { marketLine, tierLine } = weeklyRows(report);
+  const elements = [{
+    tag: 'div',
+    fields: [
+      ['样本', `n=${o.n}`],
+      ['成熟样本', `5日 ${o.n5} / 20日 ${o.n20}`],
+      ['er5d 均值', bucketLine(o.er5_mean)],
+      ['5日胜率', pctText(o.er5_winrate)],
+    ].map(([label, value]) => ({ is_short: true, text: { tag: 'lark_md', content: `**${label}**\n${value}` } })),
+  }];
+  const blocks = [];
+  if (marketLine) blocks.push(`**市场**\n${marketLine}`);
+  if (tierLine) blocks.push(`**分层**\n${tierLine}`);
+  if (report.screener && report.screener.n > 0) {
+    const sc = report.screener;
+    blocks.push(`**榜单来源(screener)**\nn=${sc.n} er5d ${bucketLine(sc.er5_mean)} 胜率${pctText(sc.er5_winrate)}（vs 非榜单 ${bucketLine(sc.vs_others.er5_mean)}）`);
+  }
+  if (report.sample_warning) blocks.push(`**注：样本不足 ${MIN_SAMPLES}，仅供参考**`);
+  if (blocks.length) elements.push({ tag: 'hr' }, { tag: 'div', text: { tag: 'lark_md', content: blocks.join('\n\n') } });
+  elements.push({
+    tag: 'note',
+    elements: [{ tag: 'plain_text', content: `基准：US=QQQ HK=02800 CN=000300 · ${report.week_start} ~ ${report.week_end}` }],
+  });
+  return {
+    config: { wide_screen_mode: true },
+    header: { template: 'grey', title: { tag: 'plain_text', content: '机会雷达 · 候选池质量周报' } },
+    elements,
+  };
 }
 
 /**
@@ -221,7 +260,7 @@ export async function runWeeklyReportIfDue({ force = false, nowMs, push = true }
   if (push) {
     // 延迟 import 避免模块加载顺序问题（alert_engine 可能 import 其他 radar 模块）
     const { sendRadarWeeklyReport } = await import('./alert_engine.mjs');
-    await sendRadarWeeklyReport(message);
+    await sendRadarWeeklyReport(message, buildWeeklyCard(report));
   }
   return { ok: true, week_start: report.week_start, week_end: report.week_end, n: report.overall.n };
 }
